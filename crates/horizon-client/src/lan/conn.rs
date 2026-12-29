@@ -2887,7 +2887,6 @@ fn configure(
     // The server's own work holds no deadline.
     watch.pause(None);
     let ended = (payload_transport.epoch()).is_some_and(|epoch| !epoch.wait_main());
-    watch.resume();
     if ended {
         return Err("configuration payload epoch ended".into());
     }
@@ -2899,12 +2898,16 @@ fn configure(
     for (id, start) in payload_transport.local.configuration_tasks() {
         let task = c.start_task(id, start)?;
         while task.pending()? {
+            // Only waiting for the client spends its allowance. Dispatch and
+            // any main work that pending() waits for are the server's time.
+            watch.resume();
             let (id, payload) = recv_bounded(c, &mut wait).map_err(|error| {
                 if error.is_timed_out() {
                     c.disconnect(translatable("disconnect.timeout", &[]));
                 }
                 error.to_string()
             })?;
+            watch.pause(None);
             match receive_configuration(
                 c,
                 id,
@@ -2925,6 +2928,7 @@ fn configure(
             }
         }
     }
+    watch.resume();
     send(c, cfg::Clientbound::FinishConfiguration(Empty))?;
     loop {
         let (id, payload) = recv_within(c, &mut automatic)?;
@@ -5668,30 +5672,33 @@ mod tests {
         }
     }
 
-    /// Even a local client that never answers a mod cannot leave a world
-    /// opening forever. Vanilla peers get no application packet on a task id.
-    #[test]
-    fn an_unfinished_configuration_task_disconnects_a_silent_client() {
-        use mod_api::{HandlerThread, Hooks, ModEntry, PayloadId, Registrar};
-        struct Wait;
+    fn configuration_task_result(
+        start: fn(&mut dyn mod_api::IPayloadContext),
+        connect: impl FnOnce() -> (crate::lan::Lan, Connection),
+    ) -> cfg::Clientbound {
+        use mod_api::{HandlerThread, Hooks, IPayloadContext, ModEntry, PayloadId, Registrar};
+        struct Wait(fn(&mut dyn IPayloadContext));
         #[mod_api::__subscriptions]
         impl Hooks for Wait {
             fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let start = self.0;
                 r.payload_handlers()
                     .registrar("1")
                     .executes_on(HandlerThread::Network)
-                    .configuration_task(PayloadId("wait:answer".into()), |_| Ok(()));
+                    .configuration_task(PayloadId("wait:answer".into()), move |cx| {
+                        start(cx);
+                        Ok(())
+                    });
             }
         }
         mod_platform::testing::with_mods(
-            vec![ModEntry::new("wait", Box::new(Wait))].into(),
+            vec![ModEntry::new("wait", Box::new(Wait(start)))].into(),
             || {
                 mod_platform::__private::part_tests::install_parts_fixture(
                     mod_api::__private::mods(),
                 )
                 .unwrap();
-                let (_lan, mut c) =
-                    owner_connection_with_timeout("Silent", Duration::from_millis(200));
+                let (_lan, mut c) = connect();
                 loop {
                     let (id, payload) = c.recv().unwrap();
                     match cfg::Clientbound::decode(id, &payload).unwrap() {
@@ -5700,20 +5707,63 @@ mod tests {
                                 .unwrap();
                         }
                         cfg::Clientbound::CustomPayload(p) => assert_ne!(p.channel, "wait:answer"),
-                        cfg::Clientbound::FinishConfiguration(_) => {
-                            panic!("unfinished task admitted")
-                        }
-                        cfg::Clientbound::Disconnect(d) => {
-                            let lang =
-                                [("disconnect.timeout".to_owned(), "Expired".to_owned())].into();
-                            assert_eq!(horizon_protocol::text::plain(&d.reason, &lang), "Expired");
-                            break;
-                        }
+                        end @ (cfg::Clientbound::FinishConfiguration(_)
+                        | cfg::Clientbound::Disconnect(_)) => break end,
                         _ => {}
                     }
                 }
             },
+        )
+    }
+
+    /// Even a local client that never answers a mod cannot leave a world
+    /// opening forever. Vanilla peers get no application packet on a task id.
+    #[test]
+    fn an_unfinished_configuration_task_disconnects_a_silent_client() {
+        let result = configuration_task_result(
+            |_| {},
+            || owner_connection_with_timeout("Silent", Duration::from_millis(200)),
         );
+        let cfg::Clientbound::Disconnect(d) = result else {
+            panic!("unfinished task admitted");
+        };
+        let lang = [("disconnect.timeout".to_owned(), "Expired".to_owned())].into();
+        assert_eq!(horizon_protocol::text::plain(&d.reason, &lang), "Expired");
+    }
+
+    /// A server callback taking longer than the entire automatic allowance
+    /// must not cause the TCP watch to close a responsive client's socket.
+    #[test]
+    #[ignore = "daily"]
+    fn a_slow_configuration_task_does_not_spend_the_clients_time() {
+        let result = configuration_task_result(
+            |cx| {
+                std::thread::sleep(Duration::from_millis(750));
+                assert!(cx.finish_configuration_task(&mod_api::PayloadId("wait:answer".into())));
+            },
+            || {
+                let config = crate::lan::NetConfig {
+                    compression_threshold: -1,
+                    ..crate::lan::NetConfig::loopback(0, "Ready".into(), 1)
+                };
+                let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
+                lan.shared.configuration_limits.lock().unwrap().automatic =
+                    Duration::from_millis(500);
+                let mut c =
+                    Connection::connect("127.0.0.1", lan.port, Duration::from_secs(5)).unwrap();
+                c.reader
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                login_profile(&mut c, "Guest");
+                c.send(
+                    &login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty)
+                        .encode(),
+                )
+                .unwrap();
+                (lan, c)
+            },
+        );
+        assert!(matches!(result, cfg::Clientbound::FinishConfiguration(_)));
     }
 
     #[test]
