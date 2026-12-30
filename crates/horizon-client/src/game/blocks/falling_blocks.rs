@@ -31,16 +31,14 @@ impl AirMove {
         f.velocity = horizon_client::entity_rules::scale_air_drag(self.wanted);
         f.on_ground = false;
         f.support = self.support;
-        if self.wanted.y < 0.0 {
-            f.fall_distance -= self.wanted.y;
-        }
+        f.add_drop(self.from.y);
     }
 }
 
 /// The parts of the game an in-air tick reads, none of them changed by one.
 struct AirScene<'a> {
     world: &'a World,
-    collision: &'a horizon_world::block_collision::BlockCollisionRegistry<'a>,
+    collision: &'a horizon_world::block_collision::BlockCollisionRegistry,
     border: &'a horizon_core::geometry::border::BorderGeometry,
     facts: &'a horizon_items::blocks::BlockFacts,
     entities: &'a [EntityObstacle],
@@ -135,6 +133,18 @@ fn one_column(bounds: Aabb) -> Option<BlockPos> {
 }
 
 impl FallingBlock {
+    /// `Entity.updateFallDistanceAndCheckFallDamage` uses the recorded
+    /// heights. A falling block never refreshes its fluid sample, so water
+    /// touched on a previous tick still zeroes a piston's drop too.
+    fn add_drop(&mut self, from_y: f64) {
+        let dy = self.position.y - from_y;
+        if self.touched_water {
+            self.fall_distance = 0.0;
+        } else if dy < 0.0 {
+            self.fall_distance -= dy;
+        }
+    }
+
     /// `Entity.<init>` makes the UUID from the block's own random even when
     /// `Entity.load` or `Entity.recreateFromPacket` will replace that UUID.
     pub(super) fn initial_random() -> (horizon_core::random::EntityRandom, [i32; 4]) {
@@ -412,15 +422,11 @@ impl Game<'_> {
         })
     }
 
-    /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for falling
-    /// block `i` after a step of `moved`: `checkFallDamage` adds the drop and,
-    /// on the ground, runs fallOn and posts HIT_GROUND after a fall, then
-    /// forgets it, so its own next tick does not land again.
-    pub(super) fn finish_falling_piston_move(&mut self, i: usize, moved: Vec3) {
+    /// `moveEntityByPiston` applies block effects from the block's previous
+    /// position (the bottom of its box) to its position after the push.
+    pub(super) fn finish_falling_piston_move(&mut self, i: usize, from_y: f64) {
         let mut f = self.falling[i].clone();
-        if moved.y < 0.0 {
-            f.fall_distance -= f64::from(moved.y as f32);
-        }
+        f.add_drop(from_y);
         if f.on_ground {
             self.falling_block_landed(&mut f);
         }
@@ -433,7 +439,7 @@ impl Game<'_> {
     fn falling_block_landed(&mut self, f: &mut FallingBlock) {
         if f.fall_distance > 0.0 {
             let bounds = f.bounds();
-            if let Some((distance, _)) = self.non_living_fall_on(
+            if let Some((distance, _, _)) = self.non_living_fall_on(
                 f.id,
                 f.position,
                 bounds,
@@ -442,7 +448,7 @@ impl Game<'_> {
             ) {
                 self.falling_block_impact(f, distance);
             }
-            self.post_landing_event(f.position, f.support.supporting_block, false);
+            self.post_non_living_landing(f.id, f.position, f.support.supporting_block, None);
         }
         f.fall_distance = 0.0;
     }
@@ -459,6 +465,8 @@ impl Game<'_> {
         if self.tick_falling_in_air(i, entities)? {
             return Ok(());
         }
+        // The full step can land, damage entities or create drops.
+        self.flush_ordered_item_removals();
         let entity_drops = self
             .ui
             .rules
@@ -500,6 +508,7 @@ impl Game<'_> {
     /// nothing changed, for any other tick.
     fn tick_falling_in_air(&mut self, i: usize, entities: &[EntityObstacle]) -> Result<bool> {
         if mod_api::__private::listened(mod_api::HookId::EntityMove)
+            || mod_api::__private::listened(mod_api::HookId::EntityGravity)
             || self.entity_section_scope().is_some()
         {
             return Ok(false);
@@ -527,10 +536,13 @@ impl Game<'_> {
 
     /// Each block's in-air tick, or None for one that needs [`Self::fall_step`], worked out on
     /// the frame's pool: a tick that only moves a block reads the world and that block alone, so
-    /// the blocks are independent of each other. Empty when a mod hears of every move.
+    /// the blocks are independent of each other. Run gravity and movement hooks on
+    /// the ticking thread, outside this speculative pass.
     pub(in crate::game) fn air_moves(&self, falling: &[Box<FallingBlock>]) -> Vec<Option<AirMove>> {
         let mut moves = Vec::new();
-        if !mod_api::__private::listened(mod_api::HookId::EntityMove) {
+        if !mod_api::__private::listened(mod_api::HookId::EntityMove)
+            && !mod_api::__private::listened(mod_api::HookId::EntityGravity)
+        {
             let scene = self.air_scene(&[]);
             horizon_client::par::extend_frame(
                 falling,
@@ -569,7 +581,14 @@ impl Game<'_> {
         }
         f.previous = f.position;
         f.age = f.age.wrapping_add(1);
-        f.velocity.y -= horizon_client::entity_rules::EntityRules::get_gravity(f);
+        f.velocity = horizon_client::entity_rules::velocity_with_gravity(
+            &self.loop_context,
+            f.id,
+            "minecraft:falling_block",
+            f.position,
+            f.velocity,
+            horizon_client::entity_rules::EntityRules::get_gravity(f),
+        );
         let wanted = f.velocity;
         // The falling block's Entity.move goes through the move gate (arismoko/horizon#2414),
         // armed before the stuck multiplier of the move itself; PR 1a records
@@ -704,7 +723,7 @@ impl Game<'_> {
             !gate.skipped() && (moved > 1.0e-7 || wanted.length_squared() - moved < 1.0e-7);
         let world = &self.world;
         let facts = self.res.facts();
-        let (registry, collision) = (self.pack.assets.registry, self.collision);
+        let (registry, collision) = (&self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
         let behaviours = self.res.behaviours();
         let mut spawn = Vec::new();
@@ -802,7 +821,7 @@ impl Game<'_> {
         }
         // The end of applyEffectsFromBlocks: `updateFallDistanceAndCheckFallDamage`, after the
         // blocks of the move, so what it fell through counts in the tick it lands too.
-        if !through_air && !f.touched_water && (f.fall_distance > 0.0 || movement.y < 0.0) {
+        if !through_air && !f.touched_water && (f.fall_distance > 0.0 || f.position.y < from.y) {
             let record = MovementRecord {
                 from,
                 to: f.position,
@@ -814,12 +833,7 @@ impl Game<'_> {
             }
             f.touched_water = broken.water;
         }
-        if movement.y < 0.0 {
-            f.fall_distance -= movement.y;
-        }
-        if f.touched_water {
-            f.fall_distance = 0.0;
-        }
+        f.add_drop(from.y);
         if on_ground {
             self.falling_block_landed(f);
         }
