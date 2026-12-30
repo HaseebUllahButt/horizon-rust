@@ -233,6 +233,28 @@ impl Game<'_> {
         Some(census)
     }
 
+    /// Whether the chunk at `key` is a stand-in ([`horizon_client::chunk::Chunk::stand_in`]): no
+    /// save writes it, so none may tell that what it holds is on the disk.
+    pub(in crate::game) fn is_stand_in(&self, key: (i32, i32)) -> bool {
+        (self.world.chunks.get(&key)).is_some_and(|chunk| chunk.stand_in)
+    }
+
+    /// Takes the stand-ins out of a census of chunks that were saved.
+    fn keep_saved_places(&self, census: &mut ChunkProvenance) {
+        census.retain(|(place, _)| {
+            !matches!(*place, Place::Chunk { cx, cz, .. } if self.is_stand_in((cx, cz)))
+        });
+    }
+
+    /// Empties the stand-ins of a census of chunks that unload: nothing keeps what they hold.
+    pub(in crate::game) fn empty_stand_ins(&self, census: &mut ChunkProvenance) {
+        for (place, held) in census {
+            if matches!(*place, Place::Chunk { cx, cz, .. } if self.is_stand_in((cx, cz))) {
+                held.clear();
+            }
+        }
+    }
+
     pub(in crate::game) fn publish_provenance_census(
         &self,
         pass: Pass,
@@ -319,6 +341,7 @@ impl Game<'_> {
             });
             return Ok(());
         }
+        self.pending_autosave_notification = false;
         if self.integrated.is_some() {
             // Minecraft.disconnect: the client logs out before its server halts.
             self.client_logging_out();
@@ -396,6 +419,7 @@ impl Game<'_> {
         if self.pending_save.is_some() {
             return Err("a world save is already in progress".into());
         }
+        self.pending_autosave_notification = false;
         if all {
             self.world
                 .modified
@@ -978,6 +1002,7 @@ impl Game<'_> {
             let failed = self.restore_failed_chunks();
             result?;
             if let Some(mut census) = census {
+                self.keep_saved_places(&mut census);
                 if !failed.is_empty() {
                     census.retain(|(place, _)| {
                         !matches!(place, Place::Chunk { cx, cz, .. } if failed.contains(&(*cx, *cz)))

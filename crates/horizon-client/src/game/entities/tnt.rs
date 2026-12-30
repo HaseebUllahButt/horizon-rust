@@ -148,18 +148,9 @@ impl Game<'_> {
         });
     }
     /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for primed TNT
-    /// `i`, after restitution, for a step of `moved` from `from` (which it
-    /// skipped if tiny): its fall and the block speed factor, then
-    /// `moveEntityByPiston`'s `applyEffectsFromBlocks(previousPos, position)`,
-    /// so powder snow it was pushed into makes it stuck.
-    pub(super) fn finish_tnt_piston_move(&mut self, i: usize, from: Vec3, moved: Vec3) {
-        let t = &mut self.tnts[i];
-        if let Some(fall) = t.check_fall_damage(moved.y) {
-            let (id, position, bounds) = (t.id, t.position, t.bounds());
-            let support = t.support.supporting_block;
-            self.non_living_fall_on(id, position, bounds, support, fall);
-            self.post_landing_event(position, support, false);
-        }
+    /// `i`, after restitution: the block speed factor, then
+    /// `moveEntityByPiston`'s `applyEffectsFromBlocks(previousPos, position)`.
+    pub(super) fn finish_tnt_piston_move(&mut self, i: usize, from: Vec3) {
         let blocks = world_movement!(self);
         let t = &mut self.tnts[i];
         let factor = horizon_client::motion::block_speed_factor_at(
@@ -172,7 +163,7 @@ impl Game<'_> {
         t.velocity = horizon_world::entity_move::scale_by_block_speed(t.velocity, factor);
         self.tnt_piston_block_effects(i, from);
     }
-    /// `moveEntityByPiston`'s `applyEffectsFromBlocks(previousPos, position)`
+    /// `PistonMovingBlockEntity.moveEntityByPiston`'s `Entity.applyEffectsFromBlocks`
     /// for primed TNT `i`, also run when `limitPistonMovement` left no push.
     pub(super) fn tnt_piston_block_effects(&mut self, i: usize, from: Vec3) {
         let t = &mut self.tnts[i];
@@ -187,6 +178,11 @@ impl Game<'_> {
             Some(world_movement!(self)),
         );
         let (to, bounds) = (t.position, t.bounds());
+        if let Some(fall) = t.check_fall_damage(&self.world, self.res.facts(), from, None) {
+            let (id, support) = (t.id, t.support.supporting_block);
+            self.non_living_fall_on(id, to, bounds, support, fall);
+            self.post_non_living_landing(id, to, support, None);
+        }
         self.entity_powder_snow_particles(from, to, bounds, known, false);
         for pos in tops {
             self.bubble_column_particles(pos);
@@ -223,8 +219,9 @@ impl Game<'_> {
         }
         // Entity.checkFallDamage: fallOn and HIT_GROUND after a fall, during the move.
         if let Some(fall) = landed {
+            self.flush_ordered_item_removals();
             self.non_living_fall_on(id, snow.1, snow.2, support, fall);
-            self.post_landing_event(snow.1, support, false);
+            self.post_non_living_landing(id, snow.1, support, None);
         }
         self.entity_powder_snow_particles(snow.0, snow.1, snow.2, snow.3, false);
         // Its move is filed at once, also for one about to explode.
@@ -234,6 +231,7 @@ impl Game<'_> {
             self.bubble_column_particles(pos);
         }
         if self.tnts[i].fuse <= 0 {
+            self.flush_ordered_item_removals();
             self.explode_primed_tnt(i)?;
         }
         Ok(())
@@ -1385,7 +1383,7 @@ mod tests {
             cube.extra.set_body(Some("minecraft:tnt".into()));
             cube.extra.counter2 = 2; // fuse 1: explodes on this tick.
             game.mobs.push(cube);
-            game.portals.entities.insert(
+            game.portals.level.entities.insert(
                 9123,
                 PortalState {
                     cooldown,

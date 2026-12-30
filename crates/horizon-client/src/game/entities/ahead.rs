@@ -27,7 +27,7 @@ const MIN_ITEMS: usize = 256;
 pub(in crate::game) struct ItemTables<'a> {
     world: &'a World,
     facts: &'a BlockFacts,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     motion: &'a MotionResources,
     blocks: &'a horizon_world::movement_properties::BoundMovementProperties,
     registry: &'a BlockRegistry,
@@ -248,6 +248,7 @@ fn ahead() -> bool {
 }
 
 /// The moves worked out ahead, by the item's place in the loop.
+#[derive(Default)]
 pub(super) struct Moves(Vec<Option<Ahead>>);
 
 impl Moves {
