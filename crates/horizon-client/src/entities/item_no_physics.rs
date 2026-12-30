@@ -1,7 +1,7 @@
 //! `ItemEntity.tick`'s noPhysics check: `level.noCollision(this, box.deflate(1.0E-7))`.
 use super::{EntityObstacle, ItemEntity};
 use crate::{collisions::SceneCollisions, world::World};
-use horizon_core::geometry::{border::BorderGeometry, Vec3};
+use horizon_core::geometry::{Vec3, border::BorderGeometry};
 use horizon_world::block_collision::BlockCollisionRegistry;
 
 impl ItemEntity {
