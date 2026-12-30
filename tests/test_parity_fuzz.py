@@ -215,7 +215,7 @@ class FamilyTests(unittest.TestCase):
     def test_new_family_seeds_produce_distinct_scenes(self):
         for name in ('passenger_tree', 'vector_lengths', 'block_chain'):
             family = families.FAMILIES[name]
-            scenes = {json.dumps(family(random.Random(seed), seed), sort_keys=True)
+            scenes = {json.dumps(family(random.Random(seed), seed)['steps'], sort_keys=True)
                       for seed in range(50)}
             self.assertGreaterEqual(len(scenes), 40, (name, len(scenes)))
 

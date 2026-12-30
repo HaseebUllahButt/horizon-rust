@@ -439,7 +439,7 @@ def vector_lengths(rng, seed):
     kind = rng.choice(['pig', 'armor_stand', 'villager'])
     field = rng.choice(['Motion', 'Pos', 'Rotation'])
     length = rng.randrange(6)
-    element = rng.choice(['0', '0.25f', '0.5d'])
+    element = rng.choice(['0', '0.25f', '0.5d', '1.0d', '-0.5d'])
     values = '[' + ','.join(element for _ in range(length)) + ']'
     nbt = {'NoGravity': '1b'}
     if kind == 'pig':
@@ -487,7 +487,7 @@ def block_chain(rng, seed):
         {'k': 'break', 'at': chest},
         {'k': 'block', 'block': f'{crop_kind}[age={crop_age}]', 'at': crop},
         {'k': 'tick', 'n': pause},
-        {'k': 'read_block', 'at': crop, 'subject': 'crop after ticks'},
+        {'k': 'states', 'from': crop, 'to': crop, 'subject': 'crop after ticks'},
     ]
     return {'family': 'block_chain', 'seed': seed, 'player_at': [7.5, 0, 4.5],
             'look': [0, 30], 'steps': steps}
