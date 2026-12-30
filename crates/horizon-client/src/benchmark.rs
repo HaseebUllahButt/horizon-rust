@@ -21,8 +21,8 @@ mod sampler;
 mod suggest;
 pub use suggest::{
     Event as InGameEvent, InGame, PLAN_FILE, RESULTS_DIR, RESULTS_FILE,
-    SCENARIO as SUGGEST_SCENARIO, STOPPED_EXIT, cancel, clear_step, drop_picture, start_in_game,
-    step, take_picture,
+    SCENARIO as SUGGEST_SCENARIO, STOPPED_EXIT, Wait, cancel, clear_step, drop_picture,
+    start_in_game, step, take_picture,
 };
 
 pub const SEED: i64 = 1234;

@@ -2141,6 +2141,15 @@ impl GraphicsScreen {
         let (name, value) = parts(item, s, &self.output);
         (name, value.unwrap_or_default())
     }
+    /// See [`crate::options_ui::OptionsUi::setting_control`].
+    pub(crate) fn control(&self, s: &Settings, item: Item) -> crate::benchmark_compare::Control {
+        use crate::benchmark_compare::Control;
+        let text = item.label(s, &self.output).plain();
+        match item.slider(s) {
+            Some(position) => Control::Slider { position, text },
+            None => Control::Button { text },
+        }
+    }
     /// See [`crate::options_ui::OptionsUi::stepped_setting`].
     pub(crate) fn stepped(
         &self,

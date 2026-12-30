@@ -97,14 +97,25 @@ impl Picture {
 }
 
 /// What a press in the comparison asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Click {
     Nothing,
     Done,
-    /// The setting's next value on the right, or with `back` its previous one.
-    Step {
-        back: bool,
+    /// The setting's button was pressed: its next value goes on the right.
+    Step,
+    /// The setting's slider was moved; [`Compare::release`] says when it is let go.
+    Slide {
+        position: f32,
     },
+}
+
+/// The setting's own control, which picks the value on the right.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control {
+    /// `text` is the whole caption, "Render Distance: 28 chunks".
+    Slider { position: f32, text: String },
+    /// A tick box or a cycling value, pressed for the next one.
+    Button { text: String },
 }
 
 pub struct Compare {
@@ -118,10 +129,12 @@ pub struct Compare {
     pub title: String,
     /// What each side is called: "Before" and "After", or each with the setting's value.
     pub names: [String; 2],
-    /// Whether the right side's value can be changed here.
-    pub steps: bool,
+    /// The setting's control, where its value can be changed here.
+    pub control: Option<Control>,
     pub split: f32,
     pub dragging: bool,
+    /// The setting's slider is held.
+    sliding: bool,
     zoom: f32,
     /// The shown part's top left corner, in fractions of the picture.
     origin: [f32; 2],
@@ -132,8 +145,8 @@ struct Layout {
     picture: [f32; 4],
     slider: (f32, f32, f32),
     done: (f32, f32, f32),
-    /// The previous and next value's buttons, beside Done.
-    steps: [(f32, f32, f32); 2],
+    /// The setting's control, left of Done.
+    control: (f32, f32, f32),
 }
 
 impl Compare {
@@ -146,9 +159,10 @@ impl Compare {
             filled: None,
             title,
             names: [lang::get("Before"), lang::get("After")],
-            steps: false,
+            control: None,
             split: 0.5,
             dragging: false,
+            sliding: false,
             zoom: 1.0,
             origin: [0.0; 2],
         }
@@ -176,8 +190,16 @@ impl Compare {
         Layout {
             picture: [(w - iw) / 2.0, 18.0, iw, ih],
             slider: ((w - sw) / 2.0, h - 46.0, sw),
-            done: ((w - 100.0) / 2.0, h - 23.0, 100.0),
-            steps: [-84.0, 54.0].map(|x| (w / 2.0 + x, h - 23.0, 30.0)),
+            done: (
+                if self.control.is_some() {
+                    w / 2.0 + 54.0
+                } else {
+                    (w - 100.0) / 2.0
+                },
+                h - 23.0,
+                100.0,
+            ),
+            control: (w / 2.0 - 154.0, h - 23.0, 204.0),
         }
     }
 
@@ -268,22 +290,40 @@ impl Compare {
             true,
             over(cursor, l.done),
         );
-        if self.steps {
-            for (label, at) in ["<", ">"].into_iter().zip(l.steps) {
-                let (x, y, w) = at;
-                ui::button(
-                    batch,
-                    atlas,
-                    x,
-                    y,
-                    w,
-                    20.0,
-                    &Text::literal(label),
-                    true,
-                    over(cursor, at),
-                );
-            }
+        let (x, y, cw) = l.control;
+        let hover = over(cursor, l.control);
+        match &self.control {
+            Some(Control::Slider { position, text }) => ui::slider(
+                batch,
+                atlas,
+                x,
+                y,
+                cw,
+                &Text::literal(text.clone()),
+                *position,
+                hover || self.sliding,
+                true,
+                self.sliding,
+            ),
+            Some(Control::Button { text }) => ui::button(
+                batch,
+                atlas,
+                x,
+                y,
+                cw,
+                20.0,
+                &Text::literal(text.clone()),
+                true,
+                hover,
+            ),
+            None => {}
         }
+    }
+
+    /// Lets go of the sliders. True: the setting's was held, so its value is picked.
+    pub(crate) fn release(&mut self) -> bool {
+        self.dragging = false;
+        std::mem::take(&mut self.sliding)
     }
 
     /// A press, or a drag with `drag`, at `cursor`.
@@ -294,12 +334,21 @@ impl Compare {
             if over(cursor, l.done) {
                 return Click::Done;
             }
-            if self.steps
-                && let Some(i) = l.steps.iter().position(|&at| over(cursor, at))
-            {
-                return Click::Step { back: i == 0 };
+            self.sliding = false;
+            if over(cursor, l.control) {
+                match self.control {
+                    Some(Control::Button { .. }) => return Click::Step,
+                    Some(Control::Slider { .. }) => self.sliding = true,
+                    None => {}
+                }
             }
             self.dragging = over(cursor, l.slider);
+        }
+        if self.sliding {
+            let (x, _, cw) = l.control;
+            return Click::Slide {
+                position: ui::slider_value(x, cw, cursor.0),
+            };
         }
         let [px, py, iw, ih] = l.picture;
         // The line follows the slider, or the pointer dragged across the picture.
@@ -369,20 +418,31 @@ mod tests {
     }
 
     #[test]
-    fn the_value_buttons_step_both_ways_only_where_a_setting_can() {
+    fn the_settings_control_presses_or_slides_only_where_it_is() {
         let mut compare = compare();
         let size = (320.0, 246.0);
-        let [previous, next] = [(91.0, 233.0), (229.0, 233.0)];
-        assert_eq!(compare.click(previous, size, false), Click::Nothing);
-        compare.steps = true;
+        // Left of Done, from x 6 to 210.
+        let at = (108.0, 233.0);
+        assert_eq!(compare.click(at, size, false), Click::Nothing);
+        compare.control = Some(Control::Button {
+            text: String::new(),
+        });
+        assert_eq!(compare.click(at, size, false), Click::Step);
+        compare.control = Some(Control::Slider {
+            position: 0.0,
+            text: String::new(),
+        });
         assert_eq!(
-            compare.click(previous, size, false),
-            Click::Step { back: true }
+            compare.click(at, size, false),
+            Click::Slide { position: 0.5 }
         );
+        // Held, it follows the pointer off the track, and letting go picks the value once.
         assert_eq!(
-            compare.click(next, size, false),
-            Click::Step { back: false }
+            compare.click((400.0, 100.0), size, true),
+            Click::Slide { position: 1.0 }
         );
+        assert!(compare.release());
+        assert!(!compare.release());
     }
 
     #[test]

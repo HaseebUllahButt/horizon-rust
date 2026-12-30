@@ -1789,10 +1789,14 @@ pub enum Event {
     Changed,
     /// A player explicitly requested a local graphics benchmark action.
     GraphicsBenchmark(crate::graphics_ui::BenchmarkAction),
-    /// The before and after view asked for the setting's next or previous value.
-    CompareStep {
-        back: bool,
+    /// The before and after view's button was pressed: the setting's next value.
+    CompareStep,
+    /// The view's slider was moved.
+    CompareSlid {
+        position: f32,
     },
+    /// The view's slider was let go: picture the value it shows.
+    ComparePicked,
     /// The reduced-debug-info option rebuilt the debug entry list.
     DebugEntriesChanged,
     /// A slider is being dragged: apply settings live but defer saving.
@@ -2614,6 +2618,25 @@ impl OptionsUi {
         not: &Settings,
     ) -> Option<Settings> {
         self.graphics.screen.stepped(s, item, back, not)
+    }
+    /// `item`'s control as the before and after view shows it for `s`.
+    pub fn setting_control(
+        &self,
+        s: &Settings,
+        item: crate::graphics_ui::Item,
+    ) -> crate::benchmark_compare::Control {
+        self.graphics.screen.control(s, item)
+    }
+    /// `s` with `item`'s slider moved to `position`.
+    pub fn slid_setting(
+        &self,
+        s: &Settings,
+        item: crate::graphics_ui::Item,
+        position: f32,
+    ) -> Settings {
+        let mut next = s.clone();
+        item.set_slider(&mut next, position, &self.graphics.screen.output);
+        next
     }
     /// A graphics setting's name and the value it has in `s`.
     pub fn setting_text(&self, s: &Settings, item: crate::graphics_ui::Item) -> (String, String) {
@@ -3609,9 +3632,8 @@ impl OptionsUi {
                     self.compare = None;
                     vec![Event::ButtonClick]
                 }
-                Click::Step { back } => {
-                    vec![Event::ButtonClick, Event::CompareStep { back }]
-                }
+                Click::Step => vec![Event::ButtonClick, Event::CompareStep],
+                Click::Slide { position } => vec![Event::CompareSlid { position }],
             };
         }
         let touch_relative = self.touch_relative_drag;
@@ -4038,8 +4060,10 @@ impl OptionsUi {
         // release, even if the pointer has left the widget or its value stayed.
         let slider = self.dragging.take().is_some();
         self.touch_slider_grab = None;
-        if let Some(compare) = &mut self.compare {
-            compare.dragging = false;
+        if let Some(compare) = &mut self.compare
+            && compare.release()
+        {
+            return vec![Event::ButtonClick, Event::ComparePicked];
         }
         let shell_slider = self.shell_mut().and_then(|shell| shell.release());
         let calibration_slider = self.calibration.as_mut().is_some_and(|c| c.release());

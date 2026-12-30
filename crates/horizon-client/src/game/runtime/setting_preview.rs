@@ -23,6 +23,8 @@ pub(in crate::game) struct Preview {
     /// The value on the right: being pictured, or last pictured.
     other: Settings,
     other_value: String,
+    /// The value in the view's right picture.
+    pictured: String,
     shot: Option<Shot>,
     /// The player's picture, until the view opens with it.
     before: Option<Picture>,
@@ -33,12 +35,13 @@ pub(in crate::game) struct Preview {
 
 struct Shot {
     of_player: bool,
+    /// Chunks only arrive while the world runs.
+    loads: bool,
     done: Receiver<Result<(), String>>,
     path: PathBuf,
 }
 
 impl Preview {
-    /// Chunks only arrive while the world runs.
     fn moves_the_view(&self) -> bool {
         self.player.render_distance != self.other.render_distance
     }
@@ -57,7 +60,11 @@ impl super::Game<'_> {
 
     /// Whether the menu must not pause the world, for the chunks a picture waits for.
     pub(in crate::game) fn preview_runs_the_world(&self) -> bool {
-        self.preview_capturing() && self.ui.preview.as_ref().is_some_and(|p| p.moves_the_view())
+        self.ui
+            .preview
+            .as_ref()
+            .and_then(|p| p.shot.as_ref())
+            .is_some_and(|shot| shot.loads)
     }
 
     /// The middle click on the video settings screen.
@@ -91,6 +98,7 @@ impl super::Game<'_> {
             player: self.settings.clone(),
             player_value,
             other,
+            pictured: other_value.clone(),
             other_value,
             shot: None,
             before: None,
@@ -100,24 +108,59 @@ impl super::Game<'_> {
         self.take_preview(true);
     }
 
-    /// Another value for the right side of the open view.
-    pub(in crate::game) fn step_preview(&mut self, back: bool) {
-        let Some(mut preview) = self.ui.preview.take() else {
+    /// The open view's button: the setting's next value on the right.
+    pub(in crate::game) fn step_preview(&mut self) {
+        let Some(preview) = &self.ui.preview else {
             return;
         };
         if preview.shot.is_none()
             && let Some(other) =
                 self.ui
                     .options
-                    .stepped_setting(&preview.other, preview.item, back, &preview.player)
+                    .stepped_setting(&preview.other, preview.item, false, &preview.other)
         {
+            self.choose_preview(other);
+            self.picture_slid_preview();
+        }
+    }
+
+    /// The open view's slider on the move: its caption follows, the picture waits.
+    pub(in crate::game) fn slide_preview(&mut self, position: f32) {
+        let Some(preview) = &self.ui.preview else {
+            return;
+        };
+        if preview.shot.is_none() {
+            let other = self
+                .ui
+                .options
+                .slid_setting(&preview.other, preview.item, position);
+            self.choose_preview(other);
+        }
+    }
+
+    fn choose_preview(&mut self, other: Settings) {
+        let Some(preview) = &mut self.ui.preview else {
+            return;
+        };
+        preview.other_value = self.ui.options.setting_text(&other, preview.item).1;
+        preview.other = other;
+        let control = self
+            .ui
+            .options
+            .setting_control(&preview.other, preview.item);
+        if let Some(view) = &mut self.ui.options.compare {
+            view.control = Some(control);
+        }
+    }
+
+    /// Takes the chosen value's picture, unless it is the one on show.
+    pub(in crate::game) fn picture_slid_preview(&mut self) {
+        let Some(preview) = &mut self.ui.preview else {
+            return;
+        };
+        if preview.shot.is_none() && preview.other_value != preview.pictured {
             preview.view = self.ui.options.compare.take();
-            preview.other_value = self.ui.options.setting_text(&other, preview.item).1;
-            preview.other = other;
-            self.ui.preview = Some(preview);
             self.take_preview(false);
-        } else {
-            self.ui.preview = Some(preview);
         }
     }
 
@@ -131,7 +174,18 @@ impl super::Game<'_> {
         } else {
             preview.other.clone()
         };
-        let full_view = preview.moves_the_view() && self.has_singleplayer_server();
+        // The world is short of chunks after a picture at a shorter render distance: they
+        // don't come back while the menu pauses it.
+        let chunks = benchmark::view_chunks(worn.render_distance.max(0) as u64);
+        let loads = self.has_singleplayer_server()
+            && (preview.moves_the_view() || (self.world.chunks.len() as u64) < chunks);
+        let wait = if loads {
+            benchmark::Wait::FullView
+        } else if of_player {
+            benchmark::Wait::AsShown
+        } else {
+            benchmark::Wait::Redraw
+        };
         worn.hold_saves = true;
         worn.horizon.dynamic_resolution = false;
         let window = self.window.as_ref().map_or(0, |w| w.inner_size().width);
@@ -147,10 +201,11 @@ impl super::Game<'_> {
             .control
             .get_or_insert_with(horizon_client::control::Server::local)
             .sender();
-        let done = benchmark::take_picture(requests, path.clone(), full_view);
+        let done = benchmark::take_picture(requests, path.clone(), wait);
         if let Some(preview) = &mut self.ui.preview {
             preview.shot = Some(Shot {
                 of_player,
+                loads,
                 done,
                 path,
             });
@@ -207,6 +262,7 @@ impl super::Game<'_> {
             return;
         };
         preview.shot = None;
+        preview.pictured = preview.other_value.clone();
         self.ui.hide_gui = preview.hide_gui;
         self.apply_preview_settings(preview.player.clone());
         let name = lang::tr("After: %s", &[&preview.other_value]);
@@ -223,9 +279,13 @@ impl super::Game<'_> {
                 log::warn!("Horizon setting preview: couldn't show the pictures: {error}");
                 return;
             }
+            let control = self
+                .ui
+                .options
+                .setting_control(&preview.other, preview.item);
             if let Some(view) = &mut self.ui.options.compare {
                 view.names = [lang::tr("Before: %s", &[&preview.player_value]), name];
-                view.steps = true;
+                view.control = Some(control);
             }
         }
         self.ui.preview = Some(preview);
@@ -241,7 +301,7 @@ impl super::Game<'_> {
         self.apply_preview_settings(preview.player);
         // An open view keeps its pictures, but has no settings left to step from.
         self.ui.options.compare = preview.view.map(|mut view| {
-            view.steps = false;
+            view.control = None;
             view
         });
         if let Some(error) = error {

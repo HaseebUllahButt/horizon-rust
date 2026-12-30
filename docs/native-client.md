@@ -20,9 +20,9 @@ The launcher does not create firewall rules or change network-profile settings.
 ## See what a setting changes
 
 In a world, **middle-click** a row in **Video Settings** to see your current view with your
-value and with another one, over each other. Drag the line between them, scroll to zoom,
-and use **<** and **>** to try other values; a slider jumps an eighth of its length at a
-time. The menu is away while the two pictures are taken (Esc stops), and your settings are
+value and with another one, over each other. Drag the line between them and scroll to zoom.
+The setting's own slider or button, under the pictures, picks the other value; a new picture
+is taken when you let go. The menu is away while the two pictures are taken (Esc stops), and your settings are
 put back right after. In singleplayer the world stays paused, except while the render
 distance loads; on a server, mobs and particles can move between the pictures. A setting
 that a still picture can't show, such as VSync, says so. The graphics benchmark's pictures

@@ -784,7 +784,9 @@ impl Game<'_> {
                     );
                 }
                 Event::ButtonClick => self.audio.play_button_click(),
-                Event::CompareStep { back } => self.step_preview(back),
+                Event::CompareStep => self.step_preview(),
+                Event::CompareSlid { position } => self.slide_preview(position),
+                Event::ComparePicked => self.picture_slid_preview(),
                 Event::GraphicsBenchmark(action) => {
                     // The title remains interactive after resource loading hands it off to Game.
                     if self.title.is_some() {

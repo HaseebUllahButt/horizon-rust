@@ -723,7 +723,10 @@ impl Loading {
                 // No world debug list exists before Game construction.
                 Event::DebugEntriesChanged => {}
                 // Its page is listed once the game, which runs it, has the title.
-                Event::GraphicsBenchmark(_) | Event::CompareStep { .. } => {}
+                Event::GraphicsBenchmark(_)
+                | Event::CompareStep
+                | Event::CompareSlid { .. }
+                | Event::ComparePicked => {}
                 Event::Changed => {
                     self.save_menu_settings();
                     self.settings.keys.sync_action_bindings();

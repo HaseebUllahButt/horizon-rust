@@ -71,19 +71,8 @@ const LOD_STALLED: Duration = Duration::from_secs(15);
 
 /// [`wait_loaded`], then the distant terrain too: a flight over tiles still being sampled
 /// would measure their generation, and a picture would miss them.
-fn wait_scene(
-    control: &Control,
-    near: impl Fn(&serde_json::Value) -> bool,
-    full_view: bool,
-) -> Result<(), String> {
-    if full_view {
-        wait_loaded(control, near)?;
-    } else {
-        // A server may send less than the render distance asks: wait for stillness only.
-        wait_loaded_with(control, near, &mut |status| {
-            status["render_distance"] = 0.into();
-        })?;
-    }
+fn wait_scene(control: &Control, near: impl Fn(&serde_json::Value) -> bool) -> Result<(), String> {
+    wait_loaded(control, near)?;
     let began = Instant::now();
     let (mut last, mut changed) = (None, Instant::now());
     while began.elapsed() < super::LOAD_LIMIT {
@@ -234,18 +223,102 @@ fn place_fixtures(control: &Control, world: &Path) -> Result<(), String> {
 fn sample(control: &Control, steady: &mut Vec<(Instant, Instant)>) -> Result<Sample, String> {
     let (name, start, end, pitch) = SCENES[1];
     hold_scene(control, start, end, pitch)?;
-    wait_scene(control, near(start), true)?;
+    wait_scene(control, near(start))?;
     control.call("benchmark-fixture particle campfire_signal_smoke -1100.5 108 -450 3 1 4 96")?;
     let frames: Frames = fly(control, name, start, end, FLIGHT_SECONDS, pitch, steady)?;
     Ok(Sample::of(&frames))
 }
 
+/// What a picture waits for before it is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// Nothing changed: what is on screen will do, unless it is still loading.
+    AsShown,
+    /// A setting changed what is drawn.
+    Redraw,
+    /// A setting changed how far the world loads.
+    FullView,
+}
+
+/// After a preview's change, for the meshes it rebuilds to be queued.
+const PREVIEW_APPLY: Duration = Duration::from_millis(200);
+/// The preview's picture is taken once nothing has been drawn anew for this long.
+const PREVIEW_QUIET: Duration = Duration::from_millis(250);
+/// The same with distant terrain, whose tiles arrive further apart.
+const PREVIEW_LOD_QUIET: Duration = Duration::from_millis(700);
+/// And it stops waiting for distant terrain that has held still, short of its target, this long.
+const PREVIEW_LOD_STALLED: Duration = Duration::from_secs(3);
+
+/// Whether nothing waits to be loaded or meshed.
+fn idle(status: &serde_json::Value) -> bool {
+    status["pending_chunks"] == 0
+        && status["streaming"].as_object().is_none_or(|stages| {
+            // Protos outside the view distance wait for neighbours that are never generated.
+            stages
+                .iter()
+                .all(|(k, v)| k == "protos" || v.as_u64().unwrap_or(0) == 0)
+        })
+}
+
+/// The distant terrain's progress, and whether it has reached its target; `None` with none.
+fn distant(status: &serde_json::Value) -> Option<([u64; 4], bool)> {
+    let lod = &status["lod"];
+    if lod["effective_distance"].as_u64().unwrap_or(0) == 0 {
+        return None;
+    }
+    let now = [
+        "target_tiles",
+        "sampled_target_tiles",
+        "refined_target_columns",
+        "resident_quads",
+    ]
+    .map(|key| lod[key].as_u64().unwrap_or(0));
+    Some((now, now[0] > 0 && now[1] >= now[0]))
+}
+
+fn wait_preview(control: &Control, wait: Wait) -> Result<(), String> {
+    if wait == Wait::AsShown {
+        let status = control.status();
+        if idle(&status) && distant(&status).is_none_or(|(_, done)| done) {
+            return Ok(());
+        }
+    } else {
+        thread::sleep(PREVIEW_APPLY);
+    }
+    if wait == Wait::FullView {
+        wait_loaded(control, |_| true)?;
+    }
+    let began = Instant::now();
+    let (mut last, mut changed) = (None, Instant::now());
+    while began.elapsed() < super::LOAD_LIMIT {
+        if cancelled() {
+            return Err("stopped".to_owned());
+        }
+        let status = control.status();
+        let lod = distant(&status);
+        // Not the mesh count: a running world redraws a few sections for as long as it runs.
+        if !idle(&status) || last != Some(lod) {
+            (last, changed) = (Some(lod), Instant::now());
+        }
+        let quiet = match lod {
+            None => PREVIEW_QUIET,
+            Some((_, true)) => PREVIEW_LOD_QUIET,
+            Some((_, false)) => PREVIEW_LOD_STALLED,
+        };
+        if changed.elapsed() >= quiet {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    Err("the world did not finish drawing".to_owned())
+}
+
 /// The open world as it stands, once what a setting just changed has drawn: the before and
-/// after view's picture. With `full_view`, not before the whole view is loaded.
+/// after view's picture.
 pub fn take_picture(
     requests: Sender<Request>,
     path: PathBuf,
-    full_view: bool,
+    wait: Wait,
 ) -> Receiver<Result<(), String>> {
     CANCEL.store(false, Ordering::Relaxed);
     let (done, received) = mpsc::channel();
@@ -253,8 +326,7 @@ pub fn take_picture(
         .name("horizon-preview".into())
         .spawn(move || {
             let control = Control(requests);
-            thread::sleep(APPLY);
-            let shot = wait_scene(&control, |_| true, full_view).and_then(|()| {
+            let shot = wait_preview(&control, wait).and_then(|()| {
                 control
                     .call(&format!("screenshot {}", path.display()))
                     .map(drop)
@@ -276,7 +348,7 @@ fn screenshot(control: &Control, path: &std::path::Path) -> Result<(), String> {
     let at = [x, 112.0, z + 55.0];
     hold_scene(control, at, end, 14.0)?;
     control.call(&format!("look {:.3} 14", yaw(at, end)))?;
-    wait_scene(control, near(at), true)?;
+    wait_scene(control, near(at))?;
     control.call("command tick freeze")?;
     thread::sleep(Duration::from_millis(500));
     let shot = control.call(&format!("screenshot {}", path.display()));
