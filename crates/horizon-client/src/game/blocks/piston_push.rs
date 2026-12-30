@@ -377,7 +377,7 @@ impl Game<'_> {
         {
             let (world, registry, facts, collision) = (
                 &self.world,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 self.res.facts(),
                 self.collision,
             );
@@ -1523,7 +1523,7 @@ impl Game<'_> {
             let world = self.mob_world_base(&[]);
             let mut level = horizon_client::health::DamageLevel::lent(
                 &self.world,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 &mut lent,
                 Some(world_items!(self)),
                 Some(&self.pack.block_registries),

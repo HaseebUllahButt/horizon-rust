@@ -308,7 +308,7 @@ impl Game<'_> {
             t.fall_distance,
             t.fuse,
             t.power,
-            t.block_state_nbt(self.pack.assets.registry),
+            t.block_state_nbt(&self.pack.assets.registry),
             t.rotation,
             uuid,
             owner,
@@ -651,7 +651,7 @@ mod tests {
                 root.to_path_buf(),
             ))
             .unwrap();
-        let facts = horizon_client::blocks::BlockFacts::load(&root, assets.registry).unwrap();
+        let facts = horizon_client::blocks::BlockFacts::load(&root, &assets.registry).unwrap();
         Some((root, assets, render, facts))
     }
 
@@ -664,7 +664,7 @@ mod tests {
             return;
         };
         let fluids = horizon_client::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let world = horizon_client::world::World::test_scene(&assets, &render, 3).unwrap();
         let border =
             horizon_core::geometry::border::BorderGeometry::new([20.0, 20.0], 10.0, 29_999_984)
@@ -710,7 +710,7 @@ mod tests {
             return;
         };
         let fluids = horizon_client::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let motion = horizon_client::motion::MotionResources::load(&root, &assets).unwrap();
         let mut after = Vec::new();
         // The tops of the blocks: stone 1, soul sand 7/8, honey 15/16.
@@ -764,7 +764,7 @@ mod tests {
             return;
         };
         let fluids = horizon_client::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let mut world = horizon_client::world::World::test_scene(&assets, &render, 3).unwrap();
         let stone = assets.registry.default_state("minecraft:stone").unwrap();
         let water = assets.registry.default_state("minecraft:water").unwrap();
@@ -890,7 +890,7 @@ mod tests {
             return;
         };
         let fluids = horizon_client::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let mut world = horizon_client::world::World::test_scene(&assets, &render, 3).unwrap();
         let water = assets.registry.default_state("minecraft:water").unwrap();
         let soul_sand = assets
@@ -976,7 +976,7 @@ mod tests {
         let Some((root, assets, render, facts)) = movement_blocks() else {
             return;
         };
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let mut world = horizon_client::world::World::test_scene(&assets, &render, 3).unwrap();
         let water = assets.registry.default_state("minecraft:water").unwrap();
         let default = assets
@@ -1024,7 +1024,7 @@ mod tests {
             return;
         };
         let fluids = horizon_client::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = horizon_client::collisions::load(&root, assets.registry).unwrap();
+        let collision = horizon_client::collisions::load(&root, &assets.registry).unwrap();
         let mut world = horizon_client::world::World::test_scene(&assets, &render, 3).unwrap();
         let water = assets.registry.default_state("minecraft:water").unwrap();
         let soul_sand = assets
@@ -1236,7 +1236,7 @@ mod tests {
         use super::super::explosion::{BlockInteraction, ExplosionSource};
         let mut resources = None;
         let mut game = server_game(&mut resources).expect("set HORIZON_TEST_RESOURCES");
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let portal = registry.default_state("minecraft:nether_portal").unwrap();
         let glass = registry.default_state("minecraft:glass").unwrap();
         let air = game.world.air;
@@ -1478,7 +1478,7 @@ mod tests {
             assert_eq!(t.velocity, Vec3::new(0.125, 0.0, 0.0));
             assert!(t.no_gravity);
             assert_eq!(t.power, 2.5);
-            let state = t.block_state_nbt(game.pack.assets.registry);
+            let state = t.block_state_nbt(&game.pack.assets.registry);
             assert_eq!(state, Tag::String("minecraft:stone".into()));
             let saved = crate::entity_nbt::tnt_to_nbt(
                 t.position,
