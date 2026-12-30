@@ -5019,14 +5019,14 @@ mod xp_bottle_tests {
 #[path = "potions/mob_instant_splash_tests.rs"]
 mod mob_instant_splash_tests;
 #[cfg(test)]
-#[path = "potions/splash_pre_tests.rs"]
-mod splash_pre_tests;
-#[cfg(test)]
 #[path = "potions/potion_contents_tests.rs"]
 mod potion_contents_tests;
 #[cfg(test)]
 #[path = "potions/spectator_potion_tests.rs"]
 mod spectator_potion_tests;
+#[cfg(test)]
+#[path = "potions/splash_pre_tests.rs"]
+mod splash_pre_tests;
 
 #[cfg(test)]
 #[path = "potions/waterlogged_bottle_tests.rs"]

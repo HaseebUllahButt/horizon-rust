@@ -384,8 +384,6 @@ mod tests {
         );
     }
 
-    /// A position a listener takes out keeps its block and gets no fire,
-    /// while the blast still reaches the entities.
     #[test]
     #[ignore = "daily"]
     fn nested_blast_at_the_same_center_keeps_its_own_source() {
@@ -469,6 +467,8 @@ mod tests {
         });
     }
 
+    /// A position a listener takes out keeps its block and gets no fire,
+    /// while the blast still reaches the entities.
     #[test]
     #[ignore = "daily"]
     fn a_position_taken_out_keeps_its_block() {
