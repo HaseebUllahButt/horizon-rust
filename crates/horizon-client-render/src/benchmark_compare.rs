@@ -184,11 +184,13 @@ impl Compare {
 
     fn layout(&self, (w, h): (f32, f32)) -> Layout {
         let [pw, ph] = self.size.map(|v| v.max(1) as f32);
-        let scale = (w / pw).min((h - 66.0).max(1.0) / ph);
+        // The whole window, with the controls over it: pictures taken at the window's shape
+        // show pixel for pixel.
+        let scale = (w / pw).min(h / ph);
         let (iw, ih) = (pw * scale, ph * scale);
         let sw = (w - 20.0).min(200.0);
         Layout {
-            picture: [(w - iw) / 2.0, 18.0, iw, ih],
+            picture: [(w - iw) / 2.0, (h - ih) / 2.0, iw, ih],
             slider: ((w - sw) / 2.0, h - 46.0, sw),
             done: (
                 if self.control.is_some() {
@@ -243,7 +245,13 @@ impl Compare {
             }
             batch.blend_since(start, Blend::DynamicTexture(texture));
         }
-        batch.fill(atlas, x + iw * self.split - 0.5, y, 1.0, ih, u32::MAX);
+        // Between the shaded strips, clear of the title and the controls.
+        let line = x + iw * self.split - 0.5;
+        batch.fill(atlas, line, 30.0, 1.0, h - 80.0, u32::MAX);
+        // Shade behind the text and the controls, to read them over the picture.
+        for (top, height) in [(0.0, 30.0), (h - 50.0, 50.0)] {
+            batch.fill(atlas, 0.0, top, w, height, rgba(0, 0, 0, 128));
+        }
         ui::centered_text(
             batch,
             atlas,
@@ -253,13 +261,13 @@ impl Compare {
             w,
             u32::MAX,
         );
-        for (name, at) in self.names.iter().zip([x, x + iw - 140.0]) {
+        for (name, at) in self.names.iter().zip([0.0, w - 140.0]) {
             ui::centered_text(
                 batch,
                 atlas,
                 &Text::literal(name.clone()),
                 at,
-                y + 4.0,
+                18.0,
                 140.0,
                 u32::MAX,
             );
@@ -409,7 +417,7 @@ mod tests {
     fn dragging_across_the_picture_moves_the_line_and_done_closes() {
         let mut compare = compare();
         let size = (320.0, 246.0);
-        // The picture is 320 by 180, from y 18.
+        // The picture is 320 by 180, from y 33.
         assert_eq!(compare.click((80.0, 100.0), size, false), Click::Nothing);
         assert!((compare.split - 0.25).abs() < 1e-6);
         assert_eq!(compare.click((240.0, 100.0), size, true), Click::Nothing);
@@ -450,7 +458,7 @@ mod tests {
         let mut compare = compare();
         let size = (320.0, 246.0);
         // A quarter across and halfway down: that spot of the picture stays under the pointer.
-        compare.scroll((80.0, 108.0), size, 3.0);
+        compare.scroll((80.0, 123.0), size, 3.0);
         let under = [0, 1].map(|i| compare.origin[i] + [0.25, 0.5][i] / compare.zoom);
         assert!((under[0] - 0.25).abs() < 1e-6 && (under[1] - 0.5).abs() < 1e-6);
         compare.scroll((300.0, 20.0), size, -20.0);

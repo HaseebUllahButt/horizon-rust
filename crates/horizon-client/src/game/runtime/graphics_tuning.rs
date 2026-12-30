@@ -719,7 +719,7 @@ fn percent_faster(current: f64, other: f64) -> i32 {
 }
 
 /// The widest a picture is taken.
-const PICTURE_WIDTH: u32 = 5120;
+const PICTURE_WIDTH: u32 = 7680;
 
 /// The screenshot quality for pictures to zoom deep into, at a `window` this wide.
 pub(super) fn picture_quality(window: u32) -> u32 {
