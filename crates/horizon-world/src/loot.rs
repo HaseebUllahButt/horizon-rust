@@ -22,7 +22,7 @@ pub mod level_checks;
 mod loot_tags;
 use horizon_core::identifier::full;
 use horizon_core::random::{InvalidBound, LegacyRandom, RandomSource};
-pub use loot_tags::LootTags;
+pub use loot_tags::{BoundTag, LootTags};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -1856,6 +1856,18 @@ impl LootData {
         defaults: &crate::item_defaults::ItemDefaults,
         damage_types: Option<crate::damage_source::Catalog>,
     ) -> io::Result<Self> {
+        Self::load_with_registries(root, overlay, defaults, damage_types, None)
+    }
+
+    /// `MinecraftServer.reloadResources` replaces loot tables and tags while
+    /// enchantments keep the definitions selected when the world opened.
+    pub fn load_with_registries(
+        root: &Path,
+        overlay: &PackOverlay,
+        defaults: &crate::item_defaults::ItemDefaults,
+        damage_types: Option<crate::damage_source::Catalog>,
+        enchantment_entries: Option<&BTreeMap<String, Value>>,
+    ) -> io::Result<Self> {
         let all = root.join("data");
         let tables = shared_tables(root, overlay)?;
         let global_loot_modifiers = modifiers::load(root, overlay, &tables);
@@ -1882,35 +1894,37 @@ impl LootData {
                 )
             })
             .collect();
-        // Every namespace's, as the item tables read them: a content mod's
-        // `data/<ns>/enchantment/` lands in the root beside vanilla's.
-        let mut raw_enchantments = HashMap::new();
-        load_kind(&all, "enchantment", &mut raw_enchantments, overlay)?;
-        overlay_map(overlay, "enchantment", &mut raw_enchantments);
-        let mut names: Vec<&String> = raw_enchantments.keys().collect();
-        names.sort();
-        let enchantments: Vec<Enchantment> = names
-            .into_iter()
-            .map(|name| {
-                let e = &raw_enchantments[name];
-                Enchantment {
-                    name: name.clone(),
-                    supported: e["supported_items"].clone(),
-                    primary: e.get("primary_items").cloned(),
-                    exclusive: e.get("exclusive_set").cloned().unwrap_or(Value::Null),
-                    max_level: e["max_level"].as_i64().unwrap_or(1) as i32,
-                    weight: e["weight"].as_i64().unwrap_or(1) as i32,
-                    min_cost: cost(&e["min_cost"]),
-                    max_cost: cost(&e["max_cost"]),
-                    slots: e["slots"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                    effects: crate::enchantment_ids::effects(&e["effects"]),
-                }
+        // Standalone loads have no owning world. Read all namespaces in
+        // the same identifier order as the world's enchantment registry.
+        let loaded;
+        let entries = if let Some(entries) = enchantment_entries {
+            entries
+        } else {
+            let mut raw = HashMap::new();
+            load_kind(&all, "enchantment", &mut raw, overlay)?;
+            overlay_map(overlay, "enchantment", &mut raw);
+            loaded = raw.into_iter().collect::<BTreeMap<_, _>>();
+            &loaded
+        };
+        let enchantments: Vec<Enchantment> = entries
+            .iter()
+            .map(|(name, e)| Enchantment {
+                name: name.clone(),
+                supported: e["supported_items"].clone(),
+                primary: e.get("primary_items").cloned(),
+                exclusive: e.get("exclusive_set").cloned().unwrap_or(Value::Null),
+                max_level: e["max_level"].as_i64().unwrap_or(1) as i32,
+                weight: e["weight"].as_i64().unwrap_or(1) as i32,
+                min_cost: cost(&e["min_cost"]),
+                max_cost: cost(&e["max_cost"]),
+                slots: e["slots"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                effects: crate::enchantment_ids::effects(&e["effects"]),
             })
             .collect();
         let mut binding = holder_sets::Binding::load(root, overlay, &items, &enchantments)?;
@@ -1930,7 +1944,7 @@ impl LootData {
             .map(|id| &recipes[id])
             .filter(|r| r["type"] == "minecraft:smelting")
             .filter_map(|r| {
-                let result = recipe_result_id(&r["result"])?.to_owned();
+                let result = recipe_result_id(&r["result"])?;
                 let count = r["result"]["count"].as_i64().unwrap_or(1) as i32;
                 Some((canonical_ingredient(&r["ingredient"]), result, count))
             })
@@ -3464,10 +3478,18 @@ impl<'a, R: RandomSource> Context<'a, '_, R> {
             // earlier function's) with its pages and resolved flag. The title is
             // a `Filterable` (raw text, filtered when a server filtered it), so
             // it is kept as it came; a non-book item takes the component too, as
-            // any component may sit on any stack.
+            // any component may sit on any stack. A stack without the component
+            // starts from `WrittenBookContent.EMPTY`: a blank title and author,
+            // already resolved.
             "minecraft:set_book_cover" => {
                 let id = "minecraft:written_book_content";
                 let mut content = data.compound(&stack, id);
+                if data.component(&stack, id).is_none() {
+                    let blank = Tag::String("".into());
+                    content.insert("title".into(), Tag::compound([("raw", blank.clone())]));
+                    content.insert("author".into(), blank);
+                    content.insert("resolved".into(), Tag::Byte(1));
+                }
                 {
                     let map = &mut content;
                     for field in ["title", "author"] {
@@ -5076,6 +5098,53 @@ mod namespace_tests {
         assert_eq!(content["generation"], 2);
         // The pages an earlier function wrote are still the book's.
         assert_eq!(content["pages"][0]["raw"], "page one");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `SetBookCoverFunction` starts from `WrittenBookContent.EMPTY` when the
+    /// stack has no content: blank title and author, and resolved. Content that
+    /// is there and unresolved stays so.
+    #[test]
+    fn set_book_cover_starts_from_resolved_empty_content() {
+        let root = std::env::temp_dir().join(format!("horizon-loot-cover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let table = r#"{"pools": [
+            {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:written_book",
+                "modifier": [{"type": "minecraft:set_book_cover", "author": "Ada"}]}]},
+            {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:paper",
+                "modifier": [
+                    {"type": "minecraft:set_written_book_pages", "mode": "append", "pages": [{"raw": "page one"}]},
+                    {"type": "minecraft:set_book_cover", "title": {"raw": "Notes"}}
+                ]}]}
+        ]}"#;
+        let files = [
+            (
+                "items.json",
+                r#"{"minecraft:written_book": {}, "minecraft:paper": {}}"#,
+            ),
+            ("data/minecraft/loot_table/chests/cover.json", table),
+        ];
+        write_test_pack(&root, &files);
+        let data = load_test_loot(&root);
+        let filled = data.fill("minecraft:chests/cover", 7, 27, None);
+        let content = |item: &str| {
+            let stack = filled.iter().flatten().find(|s| s.item() == item);
+            let tag = stack
+                .expect("the item")
+                .components
+                .iter()
+                .find(|(k, _)| k == "minecraft:written_book_content")
+                .and_then(|(_, v)| v.clone())
+                .expect("written book content");
+            horizon_core::json_nbt::tag_to_json(&tag).unwrap()
+        };
+        let fresh = content("minecraft:written_book");
+        assert_eq!(fresh["resolved"], 1, "{fresh}");
+        assert_eq!(fresh["title"]["raw"], "", "{fresh}");
+        assert_eq!(fresh["author"], "Ada", "{fresh}");
+        let paged = content("minecraft:paper");
+        assert!(paged.get("resolved").is_none(), "{paged}");
+        assert_eq!(paged["title"]["raw"], "Notes", "{paged}");
         let _ = fs::remove_dir_all(&root);
     }
 

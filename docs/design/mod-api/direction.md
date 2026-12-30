@@ -27,8 +27,8 @@ editing match arms.
 Once an SDK is published, its functions, hooks and types keep their shape. Something new gets a name of its own:
 
 - **A function or hook** keeps its arguments and its answer. One that needs more is a second one beside it.
-  `neighbor_changed_v2` and `use_animation_v2` replace the hooks they are named after: one part of a mod that has both
-  forms, to support older games too, is asked at the newer one only. The other pairs do what their docs say: both run,
+  `neighbor_changed_v2`, `use_animation_v2` and `critical_hit_v2` replace the hooks they are named after: a mod or
+  part with both forms is asked at the newer one only. The other pairs do what their docs say: both run,
   or, as with `can_eat`, the older one is asked when no `can_eat_v2` answers.
 - **A closure or trait method the mod writes** keeps its arguments, as the mod's source names them.
 - **A struct mods write as a literal** gets no new field, not even one with a default: a literal that lists every field
@@ -47,8 +47,10 @@ These keep the next published mistakes away. The surface gate (`tools/ci/surface
 a pull request adds. It goes by names, so it can miss one; an exception needs a reason under `[allowed_new]` in
 `tools/ci/surface.toml`.
 
-- **Anything new** does what a mod can't already do another way without problems. No mod has to need it yet, but the
-  pull request gives an example of what one could use it for.
+- **Anything new** does what a mod can't already do another way without problems. The pull request names the closest
+  thing we already have, what is missing there, and a concrete example of a mod that would use it.
+- **A callback that runs all the time, a call that changes the world, or a new subsystem** also names a published mod,
+  or a person building one, that will use it, or the design decision that asks for it. What we publish stays.
 - **A new struct** is `#[non_exhaustive]` with a constructor ([struct kinds](struct-kinds.md)).
 - **A new hook** carries `EntityRef`, `LivingRef` or `PlayerRef`, never a raw entity id or UUID.
 - **A new call** refuses with an error type of its own, never with a `String`.
