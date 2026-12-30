@@ -1122,6 +1122,7 @@ horizon_bench::compare::Verdict  #31502
 horizon_bench::hardware::Display  #31502
 horizon_bench::hardware::Gpu  #31502
 horizon_bench::hardware::Hardware  #31502
+horizon_client::game::graphics_tuning::GENERATION_LIMIT  #31502
 horizon_client::game::graphics_tuning::Journal  #31502
 horizon_client::game::graphics_tuning::Journal::_lock  #31502
 horizon_client::game::graphics_tuning::Journal::dir  #31502
@@ -1138,6 +1139,7 @@ horizon_client::game::graphics_tuning::Plan::Fresh::old  #31502
 horizon_client::game::graphics_tuning::Plan::Resume::0  #31502
 horizon_client::game::graphics_tuning::Tuning::progress  #31502
 horizon_client::game::graphics_tuning::Tuning::recommendation  #31502
+horizon_client::game::graphics_tuning::Tuning::running  #31502
 horizon_client::game::graphics_tuning::Tuning::session  #31502
 horizon_client::game::graphics_tuning::Tuning::undo  #31502
 horizon_client::game::graphics_tuning::Tuning::world_error  #31502
@@ -1157,6 +1159,7 @@ horizon_client::game::graphics_tuning::set_profile  #31502
 horizon_client::game::graphics_tuning::short_hash  #31502
 horizon_client::game::graphics_tuning::undo_path  #31502
 horizon_client::game::graphics_tuning::wait_for_report  #31502
+horizon_client::game::graphics_tuning::world::Cache::ensure  #31502
 horizon_client::game::graphics_tuning::world::EXTEND_LIMIT_SECONDS  #31502
 horizon_client::game::graphics_tuning::world::FULL_RADIUS  #31502
 horizon_client::game::graphics_tuning::world::Meta::chunks_per_second  #31502
