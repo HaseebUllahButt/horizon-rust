@@ -535,39 +535,6 @@ pub(crate) enum PlayPress {
     Nothing,
 }
 
-/// Account state uses the same semantic colors as the launcher's other notices. Keep a
-/// distinct icon and the full label so color is never the only way to recognize a state.
-pub(crate) fn account_status_line(
-    status: Option<&account::session::Status>,
-    progress: Option<&str>,
-    t: &Theme,
-) -> Div {
-    use account::session::State;
-    let (icon, color, label) = if let Some(progress) = progress {
-        ("clock", t.muted, progress)
-    } else {
-        let (icon, color) = match status.map(|s| s.state) {
-            Some(State::Ready) => ("check", t.success),
-            Some(State::NeedsRefresh | State::Retry) => ("reload", t.warn),
-            Some(State::SignInRequired) => ("user", t.danger),
-            Some(State::OwnershipRequired) => ("info-box", t.danger),
-            None => ("info-box", t.muted),
-        };
-        (
-            icon,
-            color,
-            status.map_or("Sign-in not checked", |s| s.label()),
-        )
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_color(color)
-        .child(parts::icon(icon, 14., color))
-        .child(tr(label).to_owned())
-}
-
 /// Polling must handle each sign-in transition once. Replaying a completed sign-in
 /// restarts every account's status worker and leaves the UI perpetually checking.
 pub(crate) fn sign_in_change(
@@ -789,25 +756,6 @@ pub(crate) fn slot_row(
                 })),
         )
         .children(right)
-}
-
-/// Microsoft account actions go below the profile in the fixed-width glass card.
-pub(crate) fn account_row(
-    slot: Option<Div>,
-    name: impl IntoElement,
-    detail: Option<AnyElement>,
-    actions: Div,
-    t: &Theme,
-) -> Div {
-    if glass_ui::flat() {
-        return div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(slot_row(slot, name, detail, None, t))
-            .child(actions.flex_wrap().px(px(16.)).pb(px(12.)));
-    }
-    slot_row(slot, name, detail, Some(actions.into_any_element()), t)
 }
 
 /// A plate that stands apart from the page: notices, the console, the agents note.
