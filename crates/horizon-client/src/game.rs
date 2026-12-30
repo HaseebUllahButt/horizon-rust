@@ -1093,6 +1093,51 @@ struct WorldIcon {
     last_attempt: Option<Instant>,
 }
 
+/// These broadcasts must wait with their dimension when another level ticks.
+#[derive(Default)]
+struct LevelOutbox {
+    /// Level events of this tick for the guests, with their excluded source.
+    events: Vec<QueuedLevelEvent>,
+    /// Block events (position, b0, b1, state) and entity events (id, event) for the guests.
+    block_events: Vec<([i32; 3], i32, i32, u32)>,
+    entity_events: Vec<QueuedEntityEvent>,
+    /// Successful crits (attacking guest, hit entity), queued while the hub is taken.
+    critical_hits: Vec<(Option<u32>, i32, bool)>,
+}
+
+impl LevelOutbox {
+    fn absorb(&mut self, region: &mut Self) {
+        self.events.append(&mut region.events);
+        self.block_events.append(&mut region.block_events);
+        self.entity_events.append(&mut region.entity_events);
+        self.critical_hits.append(&mut region.critical_hits);
+    }
+}
+
+/// These queues follow the hub across a level swap. Global events already
+/// name their source level. The other effects wait for the hub to be in hand.
+#[derive(Default)]
+struct HubOutbox {
+    /// Jukebox level events 1010 (song name) and 1011 (`None`) for the guests;
+    /// the song's network id is only known once the hub is in hand.
+    songs: Vec<([i32; 3], Option<String>)>,
+    cushion_breaks: Vec<(horizon_world::registry::BlockStateId, [f64; 3])>,
+    /// Spear stabs that landed (the stabbing guest), queued while the hub is
+    /// taken: `broadcastEntityEvent(player, 2)`.
+    kinetic_hits: Vec<Option<u32>>,
+    /// Global level events for every guest (`ServerLevel.globalLevelEvent`), with their level.
+    global_events: Vec<(&'static str, i32, [i32; 3], i32)>,
+}
+
+impl HubOutbox {
+    fn absorb(&mut self, region: &mut Self) {
+        self.cushion_breaks.append(&mut region.cushion_breaks);
+        self.songs.append(&mut region.songs);
+        self.kinetic_hits.append(&mut region.kinetic_hits);
+        self.global_events.append(&mut region.global_events);
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct QueuedLevelEvent {
     kind: i32,
@@ -2526,20 +2571,8 @@ struct Game<'a> {
     /// does not consume the action (handleUseItemOn's ANY_BLOCK_USE).
     use_failed: bool,
     block_use_original: Vec<(Hand, Option<ItemStack>)>,
-    /// Level events of this tick for the guests, with their excluded source.
-    lan_events: Vec<QueuedLevelEvent>,
-    /// Jukebox level events 1010 (song name) and 1011 (`None`) for the guests;
-    /// the song's network id is only known once the hub is in hand.
-    lan_songs: Vec<([i32; 3], Option<String>)>,
-    lan_cushion_breaks: Vec<(horizon_world::registry::BlockStateId, [f64; 3])>,
-    /// Block events (position, b0, b1, state) and entity events (id, event) for the guests.
-    lan_block_events: Vec<([i32; 3], i32, i32, u32)>,
-    lan_entity_events: Vec<QueuedEntityEvent>,
-    /// Successful crits (attacking guest, hit entity), queued while the hub is taken.
-    lan_critical_hits: Vec<(Option<u32>, i32, bool)>,
-    /// Spear stabs that landed (the stabbing guest), queued while the hub is
-    /// taken: `broadcastEntityEvent(player, 2)`.
-    lan_kinetic_hits: Vec<Option<u32>>,
+    level_outbox: LevelOutbox,
+    hub_outbox: HubOutbox,
     /// `LivingEntity.recentKineticEnemies`: when each player (a guest, or the
     /// window's own) last stabbed each entity this use.
     stabbed: HashMap<(Option<u32>, u32), i64>,
@@ -2560,8 +2593,6 @@ struct Game<'a> {
     /// `LivingEntity.lastKineticHitFeedbackTime` of the entities that felt a
     /// spear's hit (`spear::OWN` is this window's player), in game time.
     kinetic_feedback: HashMap<i32, i64>,
-    /// Global level events for every guest (`ServerLevel.globalLevelEvent`), with their level.
-    lan_global_events: Vec<(&'static str, i32, [i32; 3], i32)>,
     /// `ContainerOpenersCounter`: how many players (the host and the guests)
     /// have each chest open.
     lid_openers: HashMap<(i32, i32, i32), i32>,
@@ -13364,13 +13395,8 @@ impl<'a> Game<'a> {
             guest_use: None,
             use_failed: false,
             block_use_original: Vec::new(),
-            lan_events: Vec::new(),
-            lan_songs: Vec::new(),
-            lan_cushion_breaks: Vec::new(),
-            lan_block_events: Vec::new(),
-            lan_entity_events: Vec::new(),
-            lan_critical_hits: Vec::new(),
-            lan_kinetic_hits: Vec::new(),
+            level_outbox: Default::default(),
+            hub_outbox: Default::default(),
             stabbed: HashMap::new(),
             stabbed_projectiles: HashSet::new(),
             stabbed_crystals: HashSet::new(),
@@ -13378,7 +13404,6 @@ impl<'a> Game<'a> {
             player_stabs: Vec::new(),
             known_movement: Vec3::ZERO,
             kinetic_feedback: HashMap::new(),
-            lan_global_events: Vec::new(),
             lid_openers: HashMap::new(),
             lan_acting: None,
             acting_abilities: None,

@@ -2022,14 +2022,8 @@ impl Game<'_> {
         self.creatures
             .lan_particles
             .append(&mut w.creatures.lan_particles);
-        self.lan_events.append(&mut w.lan_events);
-        self.lan_block_events.append(&mut w.lan_block_events);
-        self.lan_entity_events.append(&mut w.lan_entity_events);
-        self.lan_critical_hits.append(&mut w.lan_critical_hits);
-        self.lan_cushion_breaks.append(&mut w.lan_cushion_breaks);
-        self.lan_songs.append(&mut w.lan_songs);
-        self.lan_kinetic_hits.append(&mut w.lan_kinetic_hits);
-        self.lan_global_events.append(&mut w.lan_global_events);
+        self.level_outbox.absorb(&mut w.level_outbox);
+        self.hub_outbox.absorb(&mut w.hub_outbox);
         self.level_teleports.append(&mut w.level_teleports);
         self.server_trips.append(&mut w.server_trips);
         // The region's running game tests move with its chunks and its test block.

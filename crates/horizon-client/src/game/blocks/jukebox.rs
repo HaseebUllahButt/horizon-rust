@@ -413,7 +413,7 @@ impl Game<'_> {
         };
         self.play_song(pos, &s);
         if self.audio.capture.is_some() {
-            self.lan_songs.push((pos, Some(song.to_owned())));
+            self.hub_outbox.songs.push((pos, Some(song.to_owned())));
         }
     }
 
@@ -512,7 +512,7 @@ impl Game<'_> {
         self.stop_sound(pos);
         self.notify_record_playing(pos, false);
         if self.audio.capture.is_some() {
-            self.lan_songs.push((pos, None));
+            self.hub_outbox.songs.push((pos, None));
         }
     }
     /// `JukeboxSongPlayer.stop` of a jukebox whose record left it, taken out by
