@@ -348,6 +348,7 @@ fn a_falling_block_gone_before_the_pass_is_still_spawned_and_removed() {
     use horizon_protocol::entity_data::Value;
     for saved in [Some([1, 2, 3, 4]), None] {
         game.falling.push(Box::new(crate::game::FallingBlock {
+            random: crate::game::FallingBlock::initial_random().0,
             on_ground: false,
             support: Default::default(),
             attachment_lifetime: Default::default(),
