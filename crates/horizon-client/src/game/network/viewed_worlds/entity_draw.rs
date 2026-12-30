@@ -99,7 +99,7 @@ impl CachedModel {
             }
             Model::Cart(c) => {
                 for (i, (_, value)) in changes {
-                    cart_value(c, i, value, game.pack.assets.registry);
+                    cart_value(c, i, value, &game.pack.assets.registry);
                 }
             }
         }

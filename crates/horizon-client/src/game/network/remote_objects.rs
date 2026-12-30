@@ -191,6 +191,9 @@ impl Game<'_> {
             stand.previous_body_yaw = head_yaw;
             stand.head_yaw = head_yaw;
             stand.previous_head_yaw = head_yaw;
+            // And its `absSnapTo` takes the packet's pitch: a server's camera looks along it.
+            stand.pitch = pitch.clamp(-90.0, 90.0);
+            stand.previous_pitch = stand.pitch;
             self.armor_stands.push(stand);
         } else if kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame" {
             self.item_frames.push(ItemFrame {
@@ -377,7 +380,7 @@ impl Game<'_> {
                 self.boats.update(i, |b| boat_value(b, *index, value));
             } else if let Some(i) = self.carts.iter().position(|c| c.id == id) {
                 self.carts.update(i, |c| {
-                    cart_value(c, *index, value, self.pack.assets.registry)
+                    cart_value(c, *index, value, &self.pack.assets.registry)
                 });
             } else if let Some(row) = self
                 .resident_entities

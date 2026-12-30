@@ -169,7 +169,7 @@ def touched_crates(paths, packages):
 
 def area(path):
     """The part of the project a path belongs to; None for what goes with any change (docs, tests, harnesses)."""
-    if is_doc(path) or path.startswith(("tests/", "mods/", "docs/", "roadmap/")) or path == "research-lock.json" or \
+    if is_doc(path) or path.startswith(("tests/", "mods/", "docs/")) or path == "research-lock.json" or \
             (path.startswith("tools/") and not path.startswith("tools/ci/")):
         return None
     if path.startswith(("launcher/", "crates/horizon-prepare/")):
@@ -257,6 +257,25 @@ def git(*arguments):
     return subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
 
 
+def worktree_source(path):
+    """Read the text Git would store for a file or symlink. Leave special files alone."""
+    source = ROOT / path
+    try:
+        mode = source.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            return os.readlink(source)
+        if stat.S_ISREG(mode):
+            return source.read_bytes().decode("utf-8")
+    except (UnicodeDecodeError, OSError):
+        pass
+    return None
+
+
+def diff_lines(text):
+    """Git splits on LF only, including in a symlink's target name."""
+    return text.removesuffix("\n").split("\n") if text else []
+
+
 def line_counts(base, changed):
     """Lines added and removed in each changed path since base, untracked files included: {path: (added, removed)}."""
     counts = {}
@@ -265,11 +284,8 @@ def line_counts(base, changed):
         if plus != "-":
             counts[path] = (int(plus), int(minus))
     for path in git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
-        if path in changed:
-            try:
-                counts[path] = (len((ROOT / path).read_text(encoding="utf-8").splitlines()), 0)
-            except (UnicodeDecodeError, OSError):
-                pass
+        if path in changed and (text := worktree_source(path)) is not None:
+            counts[path] = (len(diff_lines(text)), 0)
     return counts
 
 
@@ -445,20 +461,14 @@ def skipped_in_branch(base, changed):
         except subprocess.CalledProcessError:
             return None
 
-    def new_source(path):
-        try:
-            return (ROOT / path).read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            return None
-
     diff = git("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base)
     for path in git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
-        text = new_source(path) if path in changed else None
+        text = worktree_source(path) if path in changed else None
         if text:
-            lines = text.splitlines()
+            lines = diff_lines(text)
             diff += f"\ndiff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n"
             diff += "\n".join("+" + line for line in lines)
-    return skipped_lines(diff, old_source, new_source)
+    return skipped_lines(diff, old_source, worktree_source)
 
 
 def packages():
@@ -918,7 +928,6 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
     """The checks for these changed files, in the order they run."""
     rust = any(workspace_rust(path) for path in changed)
     launcher = any(launcher_rust(path) for path in changed)
-    # The Python tests also hold ROADMAP.md to roadmap/roadmap.toml (tests/test_roadmap.py).
     crates = touched_crates(changed, crates_of) if rust else []
     # An unrecognised Rust path must not silently skip validation.
     if rust and crates == []:
@@ -951,14 +960,13 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
         Step("Test stand-ins", "python3 tools/hotspots/check_stand_ins.py", where="here"),
         Step("Scoped review records", "python3 tools/check_security_review.py --base "
              + shlex.quote(review_base or base) + " --against HEAD --worktree", where="here"),
-        # Always, as in CI: some read the crates, the roadmap or the workflows.
+        # Always, as in CI: some read the crates or the workflows.
         python_tests,
         # Cargo fmt, then the files no `mod` line reaches, checked by path.
         Step("rustfmt", "python3 tools/ci/format_scan.py", skip=None if rust else no_rust),
         Step("clippy", clippy, skip=None if rust else no_rust),
         Step("holder actor", HOLDER_ACTOR,
-             skip=None if crates is None or "horizon-mod-package" in crates or launcher
-             else "holder tests untouched"),
+             skip=None if crates is None or "horizon-mod-package" in crates else "holder tests untouched"),
         Step("tests" + (": workspace" if crates is None else f": {', '.join(crates)}" if crates else ""),
              f"cargo test --locked {selection}{mod_features(crates)} --tests",
              skip=test_skip, summary=tests_passed),
