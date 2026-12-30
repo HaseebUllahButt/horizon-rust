@@ -1,4 +1,4 @@
-//! Settings' accent colour and Home background rows (`horizon_launcher::themes`).
+//! Settings' theme and accent colour rows (`horizon_launcher::themes`).
 use super::*;
 use crate::glass_ui as ui;
 use crate::servers_page::Field;
@@ -8,7 +8,6 @@ use gpui::{
     Pixels, Point,
 };
 use horizon_launcher::themes::{self, Accent};
-use std::path::PathBuf;
 
 /// Each accent's swatch, in points.
 const SWATCH: f32 = 26.;
@@ -151,47 +150,6 @@ impl Launcher {
         ui::setting_row_stacked(tr("Theme"), None, cards.into_any_element())
     }
 
-    /// Reduced motion: follow the system's, hold everything still, or keep it moving.
-    pub(super) fn motion_row(&mut self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let this = cx.entity().downgrade();
-        let picker = segments(
-            "reduce-motion",
-            &[
-                (None, "System"),
-                (Some(true), "Reduced"),
-                (Some(false), "Full"),
-            ],
-            self.settings.reduce_motion,
-            &t,
-            move |choice, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.settings.reduce_motion = choice;
-                    this.save_settings();
-                    cx.notify();
-                });
-            },
-        );
-        index_row(
-            0,
-            tr("Motion"),
-            Some(
-                div()
-                    .child(tr(
-                        "Reduced stops the sky, the fades and the slides; buttons still answer at once. System follows your computer's setting.",
-                    ))
-                    .into_any_element(),
-            ),
-            Some(picker.into_any_element()),
-            &t,
-        )
-    }
-
-    /// The picture behind Home, if the player keeps one.
-    pub(super) fn home_background(&self) -> Option<PathBuf> {
-        themes::background(&backend::data_dir(), self.settings.background.as_deref())
-    }
-
     /// The glass look's accent row (the mockup's): its seven swatches, the any-colour swatch
     /// (a click shows the hue strip under them, the browser's colour picker in the mockup) and
     /// the hex field, which takes the colour as soon as it is one.
@@ -282,17 +240,14 @@ impl Launcher {
         )
     }
 
-    /// Reset the look: the theme, accent and Home's background go back
-    /// to how Horizon ships. Language and while playing are not the look and stay.
+    /// Reset the look: the theme and accent go back to how Horizon ships. Language and while playing are not the look and stay.
     pub(super) fn reset_look_row(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         ui::setting_row(
             tr("Reset the launcher's look"),
             Some(
                 div()
-                    .child(tr(
-                        "Theme, accent colour and Home's background go back to how Horizon ships.",
-                    ))
+                    .child(tr("Theme and accent colour go back to how Horizon ships."))
                     .into_any_element(),
             ),
             Some(
@@ -308,7 +263,6 @@ impl Launcher {
                     let saved = this.save_settings();
                     titlebar::apply_appearance(window, this.settings.appearance);
                     this.accent_strip = false;
-                    this.background_error = None;
                     this.theme = this.settings_theme(window);
                     // A failed write keeps the save notice and its retry; the toast must not
                     // claim the old look is gone for good.
@@ -450,84 +404,6 @@ impl Launcher {
         self.theme = self.settings_theme(window);
         cx.notify();
     }
-
-    fn choose_background(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(tr("Choose").to_string().into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.pop() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.take_background(&path);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn take_background(&mut self, path: &std::path::Path) {
-        match themes::keep_background(&backend::data_dir(), path) {
-            Ok(name) => {
-                self.settings.background = Some(name);
-                self.save_settings();
-                self.background_error = None;
-            }
-            Err(e) => self.background_error = Some(e),
-        }
-    }
-
-    pub(super) fn home_background_row(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let custom = self.home_background().is_some();
-        let mut actions = div().flex().gap(px(4.)).child(
-            button(
-                "background-choose",
-                "Choose a picture…",
-                Kind::Secondary,
-                &t,
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.choose_background(cx);
-                cx.notify();
-            })),
-        );
-        if custom {
-            actions = actions.child(
-                button("background-reset", "Landscape", Kind::Ghost, &t).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.settings.background = None;
-                        this.save_settings();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        let said = if custom {
-            tr("Your picture, behind Home, cropped to fill it.")
-        } else {
-            tr("Horizon's landscape. Pick a PNG, JPEG or WebP picture of your own.")
-        };
-        let detail = div().flex().flex_col().child(said.to_string()).children(
-            self.background_error
-                .clone()
-                .map(|e| div().text_color(t.danger).child(e)),
-        );
-        index_row(
-            0,
-            tr("Home background"),
-            Some(detail.into_any_element()),
-            Some(actions.into_any_element()),
-            &t,
-        )
-    }
 }
 
 /// The fields Reset the launcher's look puts back: the look only.
@@ -535,7 +411,6 @@ fn reset_look(s: &mut Settings) {
     s.appearance = Default::default();
     s.accent = Accent::VIOLET;
     s.theme = None;
-    s.background = None;
     s.theme_accents.clear();
 }
 
@@ -548,9 +423,7 @@ mod tests {
         let mut s = Settings {
             accent: Accent::custom(120.),
             theme: Some("taiga".into()),
-            background: Some("mine.png".into()),
             theme_accents: [("sunrise".to_string(), Accent::TEAL)].into(),
-            reduce_motion: Some(true),
             language: Some(i18n::Language::French),
             game_args: "-Xmx4G".into(),
             while_playing: backend::WhilePlaying::Hide,
@@ -559,11 +432,9 @@ mod tests {
         reset_look(&mut s);
         assert_eq!(s.accent, Accent::VIOLET);
         assert!(s.theme_accents.is_empty());
-        assert_eq!((s.theme, s.background), (None, None));
+        assert_eq!(s.theme, None);
         assert_eq!(s.language, Some(i18n::Language::French));
         assert_eq!(s.game_args, "-Xmx4G");
         assert_eq!(s.while_playing, backend::WhilePlaying::Hide);
-        // Motion is accessibility, not the look: a reset never turns it back on.
-        assert_eq!(s.reduce_motion, Some(true));
     }
 }

@@ -8,9 +8,11 @@ mod launcher_messages;
 mod launcher_play;
 mod launcher_render;
 mod launcher_setup;
+mod launcher_update;
 mod local_builds;
 mod play_page;
 mod settings_rows;
+use launcher_update::{UpdateAction, UpdateNotice};
 mod widgets;
 pub(crate) use widgets::*;
 mod a11y;
@@ -103,6 +105,7 @@ mod test_lock;
 mod theme;
 mod themes_page;
 mod titlebar;
+mod version_picker;
 mod version_sizes;
 mod wardrobe_page;
 mod welcome;
@@ -237,6 +240,12 @@ enum PrepareFix {
     Mojang(String),
 }
 
+enum ReleaseCheck {
+    Load,
+    Refresh,
+    Periodic,
+}
+
 enum Load<T> {
     Loading,
     Ready(T),
@@ -304,7 +313,6 @@ struct Launcher {
     checking_updates: bool,
     update_error: Option<String>,
     self_update: SelfUpdate,
-    self_update_hidden: bool,
     /// The restart for links.json's `min_launcher` was tried this start, or this launcher is
     /// what one started: it isn't tried (again) before the next start.
     min_restart_tried: bool,
@@ -318,13 +326,6 @@ struct Launcher {
     manual_install_for: Option<instances::ManualInstallTarget>,
     /// Pending downloads retain the reason and instance that requested them.
     install_queue: VecDeque<QueuedInstall>,
-    /// The Stable build Home's Update is installing (`nightly::install_stable`).
-    stable_install: Option<Release>,
-    /// A Stable build whose download failed: not offered again until the release list is read
-    /// from the network (`backend::ReleaseSource::Network`).
-    stable_failed: Option<Release>,
-    /// Incremented on each Stable failure. An earlier list request cannot clear it.
-    stable_generation: u64,
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,
@@ -484,11 +485,9 @@ struct Launcher {
     shop_status: Option<horizon_launcher::wardrobe::Claim>,
     /// The selected account's own answer on it from its last Wardrobe visit, kept on disk (a
     /// preview the service grants it, its claim).
-    shop_kept: Option<horizon_launcher::wardrobe::Claim>,
+    shop_kept: Option<(String, horizon_launcher::wardrobe::Claim)>,
     /// Work the look out again on the next frame (a launcher theme put on or taken off).
     restyle: bool,
-    /// Why the last picture for Home's background was refused.
-    background_error: Option<String>,
     /// Settings' data relocation confirmation and the worker's last result.
     location_target: Option<std::path::PathBuf>,
     /// A linked data target discovered at startup, reused while the Settings page redraws.
@@ -517,6 +516,8 @@ struct Launcher {
     client_error: Option<String>,
     /// When the running client started, to tell its crash report from older ones.
     client_started: Option<std::time::SystemTime>,
+    /// Its captured log is cut short, so it can't tell which renderer crashed.
+    client_log_incomplete: bool,
     /// The folder the running game keeps its settings in: the game home, or a modpack's.
     client_home: Option<std::path::PathBuf>,
     /// The Horizon version the last game was started as, for the record of a graphics API
@@ -748,24 +749,28 @@ fn key_bindings() -> Vec<KeyBinding> {
 }
 
 impl Launcher {
+    fn installed_minecraft(installed: &[String]) -> HashMap<String, String> {
+        installed
+            .iter()
+            .filter_map(|tag| {
+                horizon_launcher::version_groups::installed_minecraft(&backend::version_dir(tag))
+                    .map(|mc| (tag.clone(), mc))
+            })
+            .collect()
+    }
+
     /// Refreshes `self.installed` from disk, refreshes the cached `research-lock.json`
     /// Minecraft versions for installed builds, and enriches any loaded release entries
     /// missing Minecraft metadata.
     pub(crate) fn refresh_installed(&mut self) {
+        self.picker.builds.invalidate();
         let installed = backend::installed();
         // The list can change and change back without a Versions frame in between.
         if self.installed != installed {
             self.disk.invalidate();
         }
         self.installed = installed;
-        self.installed_minecraft = self
-            .installed
-            .iter()
-            .filter_map(|tag| {
-                horizon_launcher::version_groups::installed_minecraft(&backend::version_dir(tag))
-                    .map(|mc| (tag.clone(), mc))
-            })
-            .collect();
+        self.installed_minecraft = Self::installed_minecraft(&self.installed);
         if let Load::Ready(list) = &mut self.releases {
             for release in list.iter_mut().filter(|r| r.minecraft.is_none()) {
                 if let Some(mc) = self.installed_minecraft.get(&release.tag) {
@@ -785,7 +790,22 @@ impl Launcher {
         from_releases.or_else(|| self.installed_minecraft.get(tag).map(String::as_str))
     }
 
-    /// Records an actionable version error.
+    /// Whether a build in an earlier Minecraft group or `Other builds` must remain visible on
+    /// the Versions page even when the outdated-versions opt-in is off.
+    pub(crate) fn keep_version_row(&self, tag: &str) -> bool {
+        self.installed.iter().any(|t| t == tag)
+            || self.removing.iter().any(|t| t == tag)
+            || self.installing.as_ref().is_some_and(|(t, _)| t == tag)
+            || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
+            || self
+                .instances
+                .list
+                .iter()
+                .any(|i| i.required_version() == Some(tag))
+    }
+
+    /// Records an actionable version error and clears any explicit fold choice on that
+    /// version's Minecraft group so the error is immediately surfaced.
     pub(crate) fn record_install_error(&mut self, tag: String, error: String) {
         self.install_error = Some((tag, error));
     }
@@ -969,7 +989,7 @@ mod tests {
     fn home_shows_running_and_starting_for_the_started_instance_only() {
         use super::frame::RowPhase;
         use super::{other_game_info, other_game_label, selected_game_state, SelectedGameState};
-        use horizon_launcher::instances::{Channel, Instance, Kind};
+        use horizon_launcher::instances::{Instance, Kind};
         use std::path::PathBuf;
         use std::time::{Duration, Instant};
 
@@ -1028,7 +1048,6 @@ mod tests {
             icon: None,
             group: None,
             version: None,
-            channel: Channel::Nightly,
             held: Default::default(),
             native_profile: Default::default(),
             played: Duration::ZERO,

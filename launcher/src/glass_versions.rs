@@ -193,7 +193,7 @@ impl Launcher {
                 b.opacity(0.4).cursor_default()
             } else {
                 b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.check_updates(true);
+                    this.check_updates(ReleaseCheck::Refresh);
                     this.fetch_release_notes();
                     cx.notify();
                 }))

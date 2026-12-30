@@ -1,6 +1,5 @@
-//! The launcher look's part of `settings.json`: the accent kept per theme and reduced
-//! motion, each dropped alone when it isn't one, and an old light appearance moved to the Taiga
-//! theme.
+//! The launcher look's part of `settings.json`: the accent kept per theme, dropped alone when it
+//! isn't one, and an old light appearance moved to the Taiga theme.
 use super::{Appearance, Settings};
 use serde_json::{Map, Value};
 
@@ -18,12 +17,6 @@ pub(super) fn tidy(fields: &mut Map<String, Value>) {
             fields.remove("theme_accents");
         }
         None => {}
-    }
-    if fields
-        .get("reduce_motion")
-        .is_some_and(|v| !v.is_boolean() && !v.is_null())
-    {
-        fields.remove("reduce_motion");
     }
 }
 
@@ -47,21 +40,18 @@ pub(super) fn settle(settings: &mut Settings) {
 mod tests {
     use super::Settings;
 
-    /// A wrong accent under one theme, or a motion choice that isn't one, loses only itself.
+    /// A wrong accent under one theme loses only itself.
     #[test]
-    fn theme_accents_and_motion_survive_bad_entries() {
+    fn theme_accents_survive_bad_entries() {
         let s = Settings::parse(
-            r##"{"theme_accents": {"sunrise": "#c2366f", "taiga": 12, "horizon": "teal"},
-                "reduce_motion": "yes", "game_args": "--x"}"##,
+            r##"{"theme_accents": {"sunrise": "#c2366f", "taiga": 12, "horizon": "teal"}, "game_args": "--x"}"##,
         );
         assert_eq!(s.game_args, "--x");
-        assert_eq!(s.reduce_motion, None);
         assert_eq!(s.theme_accents.len(), 2);
         assert_eq!(s.theme_accents["horizon"], crate::themes::Accent::TEAL);
-        let s = Settings::parse(r#"{"theme_accents": [1], "reduce_motion": true}"#);
+        let s = Settings::parse(r#"{"theme_accents": [1]}"#);
         assert!(s.theme_accents.is_empty());
-        assert_eq!(s.reduce_motion, Some(true));
         let saved = serde_json::to_string(&Settings::default()).unwrap();
-        assert!(!saved.contains("theme_accents") && !saved.contains("reduce_motion"));
+        assert!(!saved.contains("theme_accents"));
     }
 }

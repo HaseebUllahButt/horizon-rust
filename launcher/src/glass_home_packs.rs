@@ -153,11 +153,12 @@ impl Launcher {
         );
         let picked = glass_home_detail::pack_key(&packs[at].0);
         let pane = self.pack_pane(&packs[at].0, packs[at].1.clone(), cx);
-        let mut list = div().flex().flex_col();
+        let mut list = div().id("packs-list").flex().flex_col().w_full();
         for (pack, icon) in packs {
             let row = self.glass_pack_row(pack, icon, &picked, cx);
             list = list.child(row);
         }
+        let list = crate::a11y::list("packs-list", list, tr("Packs"));
         Some(body.child(self.manage_split(list, pane)))
     }
 

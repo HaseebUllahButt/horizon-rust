@@ -1,5 +1,5 @@
 //! The first-run welcome: before the data question, the player picks how the launcher looks:
-//! theme, accent, motion and the "I'm playing"
+//! theme, accent and the "I'm playing"
 //! ping (pinned above Continue, with what it sends one click away). The rows are Settings' own,
 //! so a choice made here is the same one Settings shows later.
 use super::*;
@@ -26,8 +26,7 @@ impl Launcher {
     pub(crate) fn welcome_screen(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let (rows, ping) = ui::flat_rows(|| {
-            let mut rows = vec![self.launcher_theme_row(cx), self.glass_accent_row(cx)];
-            rows.push(self.motion_row(cx));
+            let rows = vec![self.launcher_theme_row(cx), self.glass_accent_row(cx)];
             // Not in the scrolling list: it stays in view above Continue.
             let detail = div()
                 .flex()
@@ -174,6 +173,7 @@ impl Launcher {
             .child(body)
             .child(ping)
             .child(foot);
+        let card = crate::a11y::dialog("welcome-card", card, tr("Make Horizon yours"));
         div()
             .id("welcome")
             .absolute()

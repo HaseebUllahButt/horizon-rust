@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// How the data question and Settings open: the switches are off, the ping is on.
-pub const OPENING: &str = "These reports are off until you turn them on. The \"I'm playing\" ping is on until you turn it off.";
+pub const OPENING: &str = "Reports are off by default. The \"I'm playing\" ping is on.";
 
 /// Each switch: its name, what it is for in one plain sentence, and exactly what it sends.
 pub const SWITCHES: [(Kind, &str, &str, &str); 4] = [
@@ -48,7 +48,7 @@ pub const SWITCHES: [(Kind, &str, &str, &str); 4] = [
 ];
 
 /// Never sent, whatever the switches say.
-pub const NEVER: &str = "Never sent: your account name or UUID, world names, server addresses, chat, or your IP address. Each report is dated to the day, under a random install ID you can delete.";
+pub const NEVER: &str = "Never sent: account name or UUID, world names, server addresses, chat or IP address. Reports carry only the day and a random ID you can delete.";
 
 /// The anonymous "I'm playing" ping the game sends (Ludovic's decision, 2026-10-22: count
 /// everyone, and tell them). On by default as upstream; this launcher also lets the player turn
@@ -83,36 +83,6 @@ pub fn stats_url(website: &str) -> Option<String> {
         .then(|| format!("{site}/stats"))
 }
 
-/// Sends [`playing_now`] to the window as `Msg::Playing` now and every minute, on its own
-/// thread. Nothing at all when sending is turned off.
-pub fn watch_playing(tx: std::sync::mpsc::Sender<backend::Msg>) {
-    if horizon_telemetry::endpoint().is_none() {
-        return;
-    }
-    std::thread::spawn(move || {
-        while tx.send(backend::Msg::Playing(playing_now())).is_ok() {
-            std::thread::sleep(horizon_telemetry::live::INTERVAL);
-        }
-    });
-}
-
-/// The official server's address from links.json once read (`set_official_server`; empty: none),
-/// the built-in one until then.
-static OFFICIAL_SERVER: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
-
-/// The official server [`watch_official`] asks from now on: `Links::official_server`.
-pub fn set_official_server(address: &str) {
-    *OFFICIAL_SERVER.write().unwrap_or_else(|e| e.into_inner()) = Some(address.trim().to_owned());
-}
-
-fn official_server() -> String {
-    OFFICIAL_SERVER
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| crate::server_list::OFFICIAL_ADDRESS.to_owned())
-}
-
 /// A server's players by its server-list status ping, as the game's Multiplayer list sends it
 /// (through the address's SRV record), with a 3-second timeout. None when it doesn't answer.
 pub fn server_players(address: &str) -> Option<horizon_telemetry::server_status::Players> {
@@ -130,25 +100,6 @@ pub fn server_players(address: &str) -> Option<horizon_telemetry::server_status:
 /// or there is no official server.
 pub fn official_players(address: &str) -> Option<u64> {
     server_players(address).map(|players| players.online)
-}
-
-/// Sends [`official_players`] to the window as `Msg::OfficialPlayers` now and every minute, on
-/// its own thread. Nothing when `HORIZON_TELEMETRY_URL=off` (tests and automated runs) turns the
-/// live count off too.
-pub fn watch_official(tx: std::sync::mpsc::Sender<backend::Msg>) {
-    if horizon_telemetry::endpoint().is_none() {
-        return;
-    }
-    std::thread::spawn(move || {
-        while tx
-            .send(backend::Msg::OfficialPlayers(official_players(
-                &official_server(),
-            )))
-            .is_ok()
-        {
-            std::thread::sleep(horizon_telemetry::live::INTERVAL);
-        }
-    });
 }
 
 pub fn home() -> PathBuf {

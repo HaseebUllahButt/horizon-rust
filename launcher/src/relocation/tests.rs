@@ -124,8 +124,7 @@ fn nested_build_path_uses_the_most_specific_root() {
         &stage.launcher.join("settings.json"),
         &json!({
             "minecraft_dir": source.build.join("jdk"),
-            "server_dir": source.game,
-            "background": source.launcher.join("background.png")
+            "server_dir": source.launcher.join("servers")
         }),
     );
 
@@ -137,12 +136,14 @@ fn nested_build_path_uses_the_most_specific_root() {
         .unwrap()
         .remove("server_dir")
         .unwrap();
-    assert_eq!(Path::new(server_dir.as_str().unwrap()), target.game);
+    assert_eq!(
+        Path::new(server_dir.as_str().unwrap()),
+        target.launcher.join("servers")
+    );
     assert_eq!(
         actual,
         json!({
-            "minecraft_dir": target.build.join("jdk"),
-            "background": target.launcher.join("background.png")
+            "minecraft_dir": target.build.join("jdk")
         })
     );
 }

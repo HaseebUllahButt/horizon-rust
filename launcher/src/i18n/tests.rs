@@ -310,7 +310,7 @@ fn chinese_settings_shell_strings_are_translated() {
         "Search settings",
         "Each theme remembers the accent you pick under it.",
         "Smoother on older computers: a simpler sky and blur, and resizing the window stays smooth.",
-        "Theme, accent colour and Home's background go back to how Horizon ships.",
+        "Theme and accent colour go back to how Horizon ships.",
         "Accent",
         "Telemetry",
         "Credits",

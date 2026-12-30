@@ -33,6 +33,7 @@ Download and install a release (a tag such as v2026.10.13, or "latest").
     horizon-launcher install <TAG>
 
 - `TAG`
+- `--download-only`: Install the files without choosing a version for the selected instance
 
 MCP: `install`.
 
@@ -178,7 +179,7 @@ MCP: `notes`.
 
 ## `horizon-launcher links`
 
-Show the website, roadmap and documentation links.
+Show the website, documentation, Discord and sponsor links.
 
     horizon-launcher links
 
@@ -234,11 +235,11 @@ MCP: `account_select`.
 
 ## `horizon-launcher settings`
 
-Show the launcher's settings, or set one (the Settings page): selected-version TAG (use this version for the selected Horizon instance), game-architecture auto|x64|arm64, minecraft-dir PATH, server-dir PATH ("default" resets a folder), install-new-versions on|off, prune-old-versions on|off (delete old versions after an install, keeping the ones instances use and the newest few), keep-versions N (how many of the newest to keep; "default" is 2), proxy http://host:port|socks5://host:port ("default" removes it), custom-cert-path PATH|default (a PEM or DER certificate; "default" removes it), while-playing stay|minimize|hide (what the window does while the game runs), language system|en|fr|ru|de|zh|es|uk|pl (the window's language; system follows the computer's), accent violet|blue|teal|green|amber|red|pink|#rrggbb|DEGREES (a named accent, any colour, or any hue), background PATH (a picture behind Home; "default" shows Horizon's landscape), cache-limit-gib N (managed cache limit in GiB: 10, 25 (default), 50, 100; 0 disables automatic cleanup).
+Show the launcher's settings, or set one (the Settings page): selected-version TAG (use this version for the selected Horizon instance), game-architecture auto|x64|arm64, minecraft-dir PATH, server-dir PATH ("default" resets a folder), install-new-versions on|off, prune-old-versions on|off (delete old versions after an install, keeping the ones instances use and the newest few), keep-versions N (how many of the newest to keep; "default" is 2), proxy http://host:port|socks5://host:port ("default" removes it), custom-cert-path PATH|default (a PEM or DER certificate; "default" removes it), while-playing stay|minimize|hide (what the window does while the game runs), language system|en|fr|ru|de|zh|es|uk|pl (the window's language; system follows the computer's), accent violet|blue|teal|green|amber|red|pink|#rrggbb|DEGREES (a named accent, any colour, or any hue), cache-limit-gib N (managed cache limit in GiB: 10, 25 (default), 50, 100; 0 disables automatic cleanup).
 
     horizon-launcher settings [KEY] [VALUE]
 
-- `KEY` (selected-version, minecraft-dir, server-dir, install-new-versions, prune-old-versions, keep-versions, game-architecture, proxy, custom-cert-path, while-playing, language, accent, background, cache-limit-gib)
+- `KEY` (selected-version, minecraft-dir, server-dir, install-new-versions, prune-old-versions, keep-versions, game-architecture, proxy, custom-cert-path, while-playing, language, accent, cache-limit-gib)
 - `VALUE`: The new value (with KEY)
 
 MCP: `settings`, needs `confirm: true` to change `proxy`, `custom-cert-path`, `minecraft-dir`, `server-dir`.
@@ -540,6 +541,7 @@ Keep an instance on one installed Horizon version, or "latest" to follow updates
 - `INSTANCE`
 - `VERSION`
 - `--without-failed`: With "latest": when a mod's version that fits the new build can't be installed, go on without that mod instead of staying
+- `--skip-mod-check`: With "latest" and a missing held build, back up worlds and switch without checking mods
 
 MCP: `instance_version`.
 
@@ -898,7 +900,7 @@ Search for packs Horizon loads, or for what a Java instance runs (made for its M
 - `TEXT`
 - `--kind` (mod, resource, modpack, shader, datapack)
 - `--everything`: Also what was made for other versions or runs only partly, each marked
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 - `--instance`: The instance (default: the selected one)
 
 MCP: `mods_search`.
@@ -911,7 +913,7 @@ Say how well a Java mod runs in Horizon: its jar is downloaded (checksum checked
 
 - `PROJECT`
 - `--everything`: Allow a version made for another Minecraft version (1.21 and later)
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 
 MCP: `mods_check`.
 
@@ -926,7 +928,7 @@ Install a pack and what it needs into an instance, by its id or slug (checksums 
 - `--instance`: The instance (default: the selected one)
 - `--everything`: Allow a version made for another Minecraft version
 - `--go-back`: Allow replacing an installed mod of Horizon's registry by an older version, when only that one fits this Horizon version (worlds can lose what the newer one added)
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 
 MCP: `mods_install`.
 
@@ -952,6 +954,7 @@ Install a native mod from a GitHub link (docs/modding/src/how-to/native-mods.md,
 - `--mod`: The mod to install when the link holds several
 - `--all`: Install every mod the link holds
 - `--instance`: The instance (default: the selected one)
+- `--approve-dependency`: Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each
 - `--trust-native-code`: Allow native code for this install (remembered; revoke in Settings, Storage)
 
 MCP: none: the player's switch.
@@ -965,6 +968,7 @@ Look for newer versions of the native mods installed from GitHub (the latest rel
 - `ID`: One mod (default: all of them)
 - `--check`: Only say what is newer
 - `--instance`: The instance (default: the selected one)
+- `--approve-dependency`: Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each with a single update ID
 - `--trust-native-code`: Allow native code for this install (remembered; revoke in Settings, Storage)
 
 MCP: none: the player's switch.

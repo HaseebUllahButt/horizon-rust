@@ -3,7 +3,7 @@
 //! taller than the window. The rows inside are the mockup's `SettingRow`s
 //! ([`glass_ui::flat_rows`]).
 //!
-//! Not in the mockup, kept in its patterns: the appearance, the Home background, the data and
+//! Not in the mockup, kept in its patterns: the appearance, the data and
 //! logs folders and the applications menu (About's rows), the AI clients and the hidden developer options. The mockup's About tiles for Horizon and
 //! the launcher open Updates here, beside the switches that decide how updates install. The mockup's Native mods switch is the
 //! native mods' build profile here: they are always on.
@@ -37,8 +37,6 @@ const INDEX: [&[&str]; 10] = [
         "Theme",
         "Accent",
         "Performance mode",
-        "Motion",
-        "Home background",
         "Reset the launcher's look",
         "Dark",
         "Light",
@@ -178,7 +176,6 @@ impl Launcher {
         let l = &self.links;
         let links = [
             ("about-discord", tr("Discord"), "discord", &l.discord),
-            ("about-roadmap", tr("Roadmap"), "map", &l.roadmap),
             ("about-docs", tr("Documentation"), "book", &l.docs),
             ("about-website", tr("Website"), "globe-02", &l.website),
         ];
@@ -400,6 +397,7 @@ impl Launcher {
                     .child(body),
             )
             .child(div().absolute().top(px(14.)).right(px(32.)).child(close));
+        let card = crate::a11y::dialog("settings-card", card, tr("Settings"));
         div()
             .id("settings-dialog")
             .absolute()
@@ -602,8 +600,6 @@ impl Launcher {
             .child(self.launcher_theme_row(cx))
             .child(self.glass_accent_row(cx))
             .child(self.performance_row(cx))
-            .child(self.motion_row(cx))
-            .child(self.home_background_row(cx))
             .child(self.reset_look_row(cx));
         let launcher = section(0)
             .child(self.language_row(cx))
@@ -884,7 +880,7 @@ mod search_tests {
     #[test]
     fn search_finds_rows_and_sections_by_every_word() {
         let look = SECTIONS.iter().position(|s| s.0 == "Appearance").unwrap();
-        assert!(search("motion").contains(&(look, Some("Motion"))));
+        assert!(search("accent").contains(&(look, Some("Accent"))));
         assert!(search("APPEAR").contains(&(look, None)));
         assert!(search("old delete")
             .iter()

@@ -8,7 +8,6 @@
 //! on the face at 4.5:1, the accent at 3:1 on every background.
 use horizon_theme::night::{Land, Mood, Night, SkyArt};
 use horizon_theme::{contrast, Blocks};
-use std::path::{Path, PathBuf};
 
 /// An accent: a hue in degrees, or none for Horizon's violet, whose tokens are the palette's own
 /// and stay untouched; and for a colour typed as hex, that colour (the glass look wears it as
@@ -738,56 +737,6 @@ fn fit((h, s, l): (f32, f32, f32), good: impl Fn(u32) -> bool, step: f32) -> u32
         l += step * 0.01;
     }
     from_hsl(h, s, l.clamp(0., 1.))
-}
-
-/// The pictures Home can show: what the decoders read.
-const PICTURES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// A picture above this is refused: a screen's worth is far less.
-const MAX_BYTES: u64 = 40 << 20;
-
-/// Keeps `file` as Home's background in `dir` (`background-<hash>.<ext>`: a new picture gets a
-/// new name, so the window doesn't show the one it cached), after checking it is a picture, and
-/// returns the kept file's name. An older background goes.
-pub fn keep_background(dir: &Path, file: &Path) -> Result<String, String> {
-    let shown = file.display();
-    let ext = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .filter(|e| PICTURES.contains(&e.as_str()))
-        .ok_or_else(|| format!("{shown}: a PNG, JPEG or WebP picture, please."))?;
-    let size = std::fs::metadata(file)
-        .map_err(|e| format!("{shown}: {e}"))?
-        .len();
-    if size > MAX_BYTES {
-        return Err(format!("{shown} is over 40 MB."));
-    }
-    let bytes = std::fs::read(file).map_err(|e| format!("{shown}: {e}"))?;
-    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|r| r.into_dimensions().ok())
-        .ok_or_else(|| format!("{shown} isn't a picture the launcher can read."))?;
-    if w < 64 || h < 64 {
-        return Err(format!("{shown} is {w}×{h}: too small to fill Home."));
-    }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let hash = crate::sources::sha1_hex(&bytes);
-    let name = format!("background-{}.{ext}", &hash[..12]);
-    std::fs::write(dir.join(&name), &bytes).map_err(|e| format!("{name}: {e}"))?;
-    for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let other = old.file_name().to_string_lossy().into_owned();
-        if other.starts_with("background-") && other != name {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
-    Ok(name)
-}
-
-/// Home's background, if the player keeps one and it is still there.
-pub fn background(dir: &Path, name: Option<&str>) -> Option<PathBuf> {
-    let name = name.filter(|n| n.starts_with("background-") && !n.contains(['/', '\\']))?;
-    Some(dir.join(name)).filter(|p| p.is_file())
 }
 
 #[cfg(test)]

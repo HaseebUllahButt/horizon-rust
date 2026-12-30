@@ -69,7 +69,7 @@ pub fn prepare_paths(stage: &Roots, source: &Roots, target: &Roots) -> Result<()
             serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         match name {
             "settings.json" => {
-                for key in ["minecraft_dir", "server_dir", "background"] {
+                for key in ["minecraft_dir", "server_dir"] {
                     if let Some(v) = value.get_mut(key) {
                         remap(v, source, target, &skipped);
                     }

@@ -3,7 +3,6 @@
 //! is to follow each new one or to keep a build.
 use super::*;
 use crate::glass_ui::{self as ui, white};
-use horizon_launcher::instances::Channel;
 use horizon_theme::glass::{ink, radius};
 
 /// Releases listed before "Show older versions": in the settings sheet, and in the smaller dialog
@@ -75,7 +74,6 @@ impl Launcher {
     /// Keeps the draft on `pin`, or, for None, on each new Nightly.
     fn pick_build(&mut self, pin: Option<String>) {
         if let Some(d) = &mut self.instances.dialog {
-            d.channel = Channel::Nightly;
             d.pin = pin;
         }
     }
@@ -98,7 +96,7 @@ impl Launcher {
         let Some(d) = self.instances.dialog.as_ref() else {
             return div();
         };
-        let (channel, pin) = (d.channel, d.pin.clone());
+        let pin = d.pin.clone();
         let on_disk = |tag: &String| self.disk.size(tag);
         let releases: &[Release] = match &self.releases {
             Load::Ready(r) => r,
@@ -136,15 +134,14 @@ impl Launcher {
                     .minecraft_of_tag(tag)
                     .is_some_and(|mc| Some(mc) != current)
         };
-        let followed = self.followed_version(channel);
+        let followed = horizon_launcher::nightly::latest_for(
+            &self.installed,
+            self.settings.selected.as_deref(),
+        );
 
-        let follows = pin.is_none() && channel == Channel::Nightly;
-        let note = match (channel, &followed) {
-            (Channel::Stable, _) => {
-                tr("Follows one build a week, an older setting. Select to get each new Nightly.")
-                    .to_string()
-            }
-            (_, Some(tag)) => {
+        let follows = pin.is_none();
+        let note = match &followed {
+            Some(tag) => {
                 let version = releases.iter().find(|r| &r.tag == tag).map(|r| {
                     let (title, line) = glass_versions::release_card_text(r);
                     format!("{title} · {line}")
@@ -157,7 +154,7 @@ impl Launcher {
                     )],
                 )
             }
-            (_, None) => tr("No version installed").to_string(),
+            None => tr("No version installed").to_string(),
         };
         let latest = crate::glass::plate(radius::PANEL)
             .flex()
@@ -302,10 +299,8 @@ impl Launcher {
             .child(head)
             .children(settings)
             .children((used > 0).then(|| {
-                ui::text(13., FontWeight::NORMAL, ink::QUIET).child(trf(
-                    "Installed versions use {size}.",
-                    &[("size", &megabytes(used))],
-                ))
+                ui::text(13., FontWeight::NORMAL, ink::QUIET)
+                    .child(trf("Versions use {size}.", &[("size", &megabytes(used))]))
             }))
             .children(self.import_error.clone().map(|e| notice(e, &t)))
             .children(warning)

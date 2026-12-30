@@ -15,8 +15,8 @@ const PLAY_TEXT: f32 = 18.;
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
 pub(super) struct PickerState {
-    /// The menu is open (the old look's; the glass look keeps versions in instance settings).
     pub(super) open: bool,
+    pub(super) builds: crate::version_picker::Builds,
 }
 
 impl Launcher {
@@ -109,12 +109,26 @@ impl Launcher {
         Some(deferred(div().absolute().top(px(8.)).left_0().child(menu)))
     }
 
+    /// The newer Nightly Home offers for `tag`, when the instance follows each new one.
+    pub(super) fn home_update(&self, tag: &str) -> Option<&Release> {
+        self.updates.horizon.as_ref().filter(|_| {
+            !tag.is_empty()
+                && self
+                    .selected_instance()
+                    .is_some_and(|i| i.follows_horizon())
+        })
+    }
+
     /// Play, with Stop beside it while something can be stopped (`PlayGroup`): Stop while the game runs, Update when the launcher's
     /// version has a newer one, the progress while preparing, updating or starting.
     pub(super) fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let accent = ui::color(self.look.accent);
         let state = self.selected_game_state();
+        if self.picker.builds.busy() && matches!(state, SelectedGameState::Idle) {
+            return div()
+                .child(ui::quiet("picker-wait", tr("Getting ready…"), PLAY, &t).cursor_default());
+        }
+        let accent = ui::color(self.look.accent);
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_running = matches!(state, SelectedGameState::SelectedRunning { .. });
         let is_selected_starting = matches!(state, SelectedGameState::SelectedStarting);
@@ -141,23 +155,7 @@ impl Launcher {
         let other_without_home = other_game.as_ref().is_some_and(|(_, _, no_home)| *no_home);
         let other_is_running = matches!(state, SelectedGameState::OtherRunning { .. });
         let other_is_starting = matches!(state, SelectedGameState::OtherStarting { .. });
-        let follows = self
-            .selected_instance()
-            .is_some_and(|i| i.follows_horizon());
-        let stable = self
-            .selected_instance()
-            .is_some_and(|i| i.channel == horizon_launcher::instances::Channel::Stable);
-        // A Stable instance follows the newest stable build, not each Nightly.
-        let stable_update = self.stable_update(tag);
-        let update = if stable {
-            stable_update.as_ref().map(|r| r.tag.clone())
-        } else {
-            self.updates
-                .horizon
-                .as_ref()
-                .filter(|_| follows && !tag.is_empty())
-                .map(|r| r.tag.clone())
-        };
+        let update = self.home_update(tag).map(|r| r.tag.clone());
         let installing = update
             .as_ref()
             .and_then(|u| self.installing.as_ref().filter(|(t, _)| t == u))
@@ -188,12 +186,11 @@ impl Launcher {
             mod_state,
             Some(native_status::State::NotBuilt | native_status::State::Outdated)
         );
-        let waiting_for_update = stable && update.is_some() && self.stable_update_waits();
+        let waiting_for_update = update.is_some() && self.update_waits();
         let busy: Option<(SharedString, Option<f32>)> =
             match (installing, self.preparing, is_selected_starting) {
                 (Some(p), _, _) => Some((tr("Updating").into(), Some(p))),
                 (_, _, _) if own.is_some() => Some((tr("Installing").into(), own.flatten())),
-                // A Stable update never replaces another download: it waits, and says so.
                 _ if waiting_for_update => Some((tr("Waiting for another download").into(), None)),
                 (_, true, _) => Some((
                     tr("Preparing").into(),
@@ -441,14 +438,6 @@ impl Launcher {
                                 this.build_native();
                             } else {
                                 this.request_native_build_consent();
-                            }
-                            cx.notify();
-                        }))
-                    }
-                    (Some(_), _) if stable => {
-                        main.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(release) = stable_update.clone() {
-                                this.install_stable_update(release);
                             }
                             cx.notify();
                         }))

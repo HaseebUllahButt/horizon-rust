@@ -60,7 +60,7 @@ impl WhilePlaying {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
-    /// Compatibility selection for older launchers and for channels' fallback rules.
+    /// Compatibility selection for older launchers and Latest's installed fallback.
     pub selected: Option<String>,
     /// Compatibility record of the last version followed by the launcher.
     #[serde(default)]
@@ -152,10 +152,6 @@ pub struct Settings {
     /// following the mouse less often and resizes baked in the background). Unset is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<bool>,
-    /// Home's background: a picture the player picked, kept in the data folder under this name
-    /// (`themes::keep_background`). Unset shows Horizon's landscape.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background: Option<String>,
     /// The window's language. Unset follows the system's (`i18n::Language::system`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<crate::i18n::Language>,
@@ -182,10 +178,6 @@ pub struct Settings {
     /// drops it when it saves: the themes then only start from their own accents again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub theme_accents: std::collections::BTreeMap<String, crate::themes::Accent>,
-    /// Reduced motion: unset follows the system's, true keeps the launcher still, false lets it
-    /// move even when the system asks for less.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reduce_motion: Option<bool>,
     /// A hosted server's port is opened on the router by itself while it runs (`router_port`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub router_port: bool,
@@ -500,8 +492,7 @@ impl Settings {
             .as_ref()
             .is_none_or(|s| !installed.contains(s))
         {
-            self.selected =
-                crate::nightly::latest_for(crate::instances::Channel::Nightly, installed, None);
+            self.selected = crate::nightly::latest_for(installed, None);
             self.following = self.selected.clone();
         }
     }
@@ -593,7 +584,6 @@ impl Settings {
             drop_bad::<Option<String>>(fields, "theme");
             drop_bad::<Option<bool>>(fields, "performance");
             drop_bad::<bool>(fields, "router_port");
-            drop_bad::<Option<String>>(fields, "background");
             drop_bad::<Option<bool>>(fields, "mods_auto_update");
             drop_bad::<Option<u64>>(fields, "native_mods_allowed_at");
             // Never ask an older launcher to repeat its global-permission migration.

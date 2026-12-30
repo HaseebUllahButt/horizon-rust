@@ -110,53 +110,6 @@ fn every_theme_palette_reads_over_its_sky() {
 }
 
 #[test]
-fn a_background_is_a_picture_kept_once() {
-    let root = std::env::temp_dir().join(format!("horizon-background-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let picture = |name: &str, w: u32, h: u32| {
-        let path = root.join(name);
-        image::RgbImage::new(w, h).save(&path).unwrap();
-        path
-    };
-    let dir = root.join("data");
-    let png = picture("dusk.png", 160, 90);
-    let first = keep_background(&dir, &png).unwrap();
-    assert!(
-        first.starts_with("background-") && first.ends_with(".png"),
-        "{first}"
-    );
-    let jpg = picture("noon.jpg", 160, 90);
-    let second = keep_background(&dir, &jpg).unwrap();
-    assert!(second.ends_with(".jpg") && second != first, "{second}");
-    assert!(!dir.join(&first).exists(), "the older one goes");
-    assert_eq!(background(&dir, Some(&second)), Some(dir.join(&second)));
-    assert_eq!(background(&dir, Some(&first)), None, "gone");
-    assert_eq!(background(&dir, Some("../noon.jpg")), None);
-    assert_eq!(background(&dir, None), None);
-
-    let tiny = picture("tiny.png", 16, 16);
-    assert!(keep_background(&dir, &tiny)
-        .unwrap_err()
-        .contains("too small"));
-    let text = root.join("notes.txt");
-    std::fs::write(&text, "hi").unwrap();
-    assert!(keep_background(&dir, &text)
-        .unwrap_err()
-        .contains("PNG, JPEG or WebP"));
-    let fake = root.join("fake.png");
-    std::fs::write(&fake, "not a picture").unwrap();
-    assert!(keep_background(&dir, &fake)
-        .unwrap_err()
-        .contains("can read"));
-    assert!(
-        dir.join(&second).exists(),
-        "a refused file keeps the old one"
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
 fn a_picked_hue_is_any_degree_and_survives_settings_json() {
     assert_eq!(Accent::parse("blue"), Some(Accent::BLUE));
     assert_eq!(Accent::parse("217"), Some(Accent::custom(217.)));

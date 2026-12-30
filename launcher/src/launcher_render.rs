@@ -40,7 +40,6 @@ impl Render for Launcher {
         // A frame per wheel notch's step is what Performance mode saves: notches jump there.
         glide::set_on(!performance);
         // Reduced motion (the player's or the system's) holds GPUI's own animations too.
-        sky::set_preference(self.settings.reduce_motion);
         cx.set_reduce_motion(motion::still());
         let blur = if performance { 0. } else { blur };
         // Hypr Neon's night rains, except in performance mode.

@@ -5,7 +5,7 @@
 use super::*;
 use crate::glass_instance::section;
 use crate::glass_ui::{self as ui, white};
-use horizon_launcher::instances::{Channel, Icon, Instance, Kind as InstanceKind, Plays};
+use horizon_launcher::instances::{Icon, Instance, Kind as InstanceKind, Plays};
 use horizon_theme::glass::{ink, radius};
 use new_instance::NewKind;
 use servers_page::Field;
@@ -46,7 +46,7 @@ impl SheetTab {
             SheetTab::Installation => (
                 "Installation",
                 "download-04",
-                "The game version this instance runs.",
+                "Choose this instance's game version.",
             ),
             SheetTab::Launch => (
                 "Launch",
@@ -102,8 +102,8 @@ struct Draft {
     icon: Option<Icon>,
     /// A picture chosen, or the saved one removed.
     picture: bool,
-    /// Horizon's version and builds, for an instance that plays Horizon.
-    horizon: Option<(Option<String>, Channel)>,
+    /// The Horizon pin, ignored while playing Java.
+    pin: Option<String>,
     plays: Plays,
     /// Whether a Horizon instance's game arguments were edited.
     game_args: bool,
@@ -131,10 +131,7 @@ impl Draft {
             || self.icon != saved.icon
             || self.picture;
         let installation = self.plays != Plays::of(saved)
-            || self
-                .horizon
-                .as_ref()
-                .is_some_and(|(pin, channel)| *pin != saved.version || *channel != saved.channel);
+            || (self.plays == Plays::Horizon && self.pin != saved.version);
         let launch = saved.java.as_ref().is_some_and(|j| {
             self.java
                 != (
@@ -196,7 +193,7 @@ impl Launcher {
                 Some(None) => saved.home.join(instances::PICTURE).is_file(),
                 None => false,
             },
-            horizon: (d.java.kind == NewKind::Horizon).then(|| (d.pin.clone(), d.channel)),
+            pin: d.pin.clone(),
             plays: self.draft_plays(saved).unwrap_or_else(|| Plays::of(saved)),
             game_args: saved.java.is_none()
                 && self.servers.value(Field::GameArgs).trim()
@@ -374,13 +371,15 @@ impl Launcher {
             .child(buttons.flex_none());
 
         let sheet = div()
+            .id("instance-sheet-card")
             .relative()
             .flex()
             .flex_col()
             .size_full()
             // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
             .child(self.sheet_scroll.wrap(pane).flex_1().min_h_0())
-            .child(foot)
+            .child(foot);
+        let sheet = crate::a11y::dialog("instance-sheet", sheet, tr("Edit instance"))
             .with_animation(
                 ElementId::named_usize("sheet-in", tab as usize),
                 motion::eased(motion::POP),
@@ -439,7 +438,8 @@ impl Launcher {
             .justify_center()
             .bg(ui::scrim().opacity(0.4))
             .occlude()
-            .child(
+            .child(crate::a11y::dialog(
+                "discard-prompt",
                 ui::dialog_plate(radius::MODAL)
                     .id("discard-prompt")
                     .occlude()
@@ -485,7 +485,8 @@ impl Launcher {
                                     })),
                             ),
                     ),
-            )
+                tr("Discard your changes?"),
+            ))
     }
 
     /// General's rows: a copy, a desktop shortcut and the folder.
@@ -533,10 +534,6 @@ impl Launcher {
                     .into_any_element(),
                 ),
             ));
-        }
-        #[cfg(target_os = "linux")]
-        {
-            rows = rows.child(self.steam_shortcuts(editing, cx));
         }
         if own {
             let has = self.has_shortcut(&id);
@@ -596,7 +593,9 @@ impl Launcher {
                 tr("Game arguments"),
                 Some(
                     div()
-                        .child(tr("Extra arguments for this instance's game, passed through as-is (quotes group a word with spaces)."))
+                        .child(tr(
+                            "Extra game arguments. Put quotes around values with spaces.",
+                        ))
                         .into_any_element(),
                 ),
                 args.into_any_element(),
@@ -814,7 +813,6 @@ mod tests {
             icon: None,
             group: None,
             version: None,
-            channel: Channel::Stable,
             held: Default::default(),
             native_profile: Default::default(),
             played: Default::default(),
@@ -830,7 +828,7 @@ mod tests {
             group: String::new(),
             icon: None,
             picture: false,
-            horizon: Some((None, Channel::Stable)),
+            pin: saved.version.clone(),
             plays: Plays::Horizon,
             java: (String::new(), (String::new(), String::new())),
             hooks: None,
@@ -879,16 +877,15 @@ mod tests {
         let general = SheetTab::General;
         let installation = SheetTab::Installation;
         type Edit = (fn(&mut Draft), SheetTab);
-        let edits: [Edit; 8] = [
+        let edits: [Edit; 7] = [
             (|d| d.name = "Renamed".into(), general),
             (|d| d.group = "Friends".into(), general),
             (|d| d.icon = Some(Icon::Colour("#6b4bff".into())), general),
             (|d| d.picture = true, general),
             (
-                |d| d.horizon = Some((Some("nightly-2026-11-13-aaaaaaa".into()), Channel::Stable)),
+                |d| d.pin = Some("nightly-2026-11-13-aaaaaaa".into()),
                 installation,
             ),
-            (|d| d.horizon = Some((None, Channel::Nightly)), installation),
             // The Hooks section was opened and a command typed.
             (
                 |d| {

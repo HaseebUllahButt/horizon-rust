@@ -4,6 +4,7 @@ use super::*;
 impl Launcher {
     pub(crate) fn play_page(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        self.refresh_suggestion();
         // A Java instance plays Mojang's game: no Horizon version, nothing of Horizon's to prepare.
         let java = self.selected_instance().and_then(|i| i.java.clone());
         let Some(tag) = self
@@ -91,7 +92,15 @@ impl Launcher {
                         .child(actions),
                 ),
                 None => {
-                    let mid = centered(&waiting, &t);
+                    let mid = if self.installing.is_none()
+                        && self
+                            .selected_instance()
+                            .is_some_and(|i| i.held.on.is_some())
+                    {
+                        div()
+                    } else {
+                        centered(&waiting, &t)
+                    };
                     if self.installing.is_some() {
                         crate::glass_ui::tabular(mid)
                     } else {
@@ -107,6 +116,8 @@ impl Launcher {
                 .pt(px(28.))
                 // A version deleted while the window was open leaves none selected: why, here too.
                 .children(self.prepare_notice(cx))
+                .children(self.picker_notice(cx))
+                .children(self.held_notice(cx))
                 // A failed Steam launch can open Home before any version is installed.
                 .children(self.client_error.clone().map(|message| {
                     crate::glass_home::play_notice(message, &t).child(glass_home::dismiss_notice(
@@ -142,7 +153,7 @@ impl Launcher {
         let notices = [
             self.prepare_notice(cx).map(any),
             self.held_notice(cx).map(any),
-            self.stable_failed_notice(cx).map(any),
+            self.picker_notice(cx).map(any),
             failed.map(|e| {
                 any(
                     glass_home::play_notice(e, &t).child(glass_home::dismiss_notice(
@@ -162,25 +173,6 @@ impl Launcher {
         self.glass_home(notices.into_iter().flatten().collect(), cx)
     }
 
-    /// Home's Stable Update failed, its one retry included: its offer is gone until the list is
-    /// read again, so Home says why.
-    fn stable_failed_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (tag, e) = self.install_error.as_ref()?;
-        let failed = self.stable_failed.as_ref()?;
-        (failed.tag == *tag).then(|| {
-            notice(
-                format!("{} {e}", tr("Couldn't download Horizon.")),
-                &self.theme,
-            )
-            .child(glass_home::dismiss_notice(
-                "dismiss-stable-error",
-                &self.theme,
-                cx,
-                |this| this.install_error = None,
-            ))
-        })
-    }
-
     /// The last preparation's error, with what can be done about it: Reinstall a version deleted
     /// while the window was open, or Download from Mojang when the Minecraft folders lack a
     /// library of the game. An instance whose pinned version isn't installed (and isn't
@@ -196,19 +188,41 @@ impl Launcher {
             pin,
             self.prepare_error.clone(),
             self.prepare_fix.clone(),
-            |pin| backend::version_gone(&self.version_name(pin)),
+            |pin| {
+                let gone = backend::version_gone(&self.version_name(pin));
+                let Load::Ready(list) = &self.releases else {
+                    return gone;
+                };
+                if !self
+                    .selected_instance()
+                    .is_some_and(|i| i.held.on.as_deref() == Some(pin))
+                {
+                    return gone;
+                }
+                match list.iter().find(|r| r.tag == pin) {
+                    Some(r) if r.asset.is_some() => gone,
+                    Some(r) if !r.withdrawn => {
+                        format!("{gone} {}", tr("No build for this platform"))
+                    }
+                    _ => format!("{gone} {}", horizon_launcher::refusals::withdrawn()),
+                }
+            },
         )?;
         let busy = self.preparing || installing.is_some();
         let action = match fix.filter(|_| !busy) {
             Some(PrepareFix::Reinstall(tag)) => self.release_to_install(&tag).map(|release| {
-                button("prepare-reinstall", "Reinstall", Kind::Secondary, &t).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.prepare_error = None;
-                        this.prepare_fix = None;
-                        this.reinstall(&release);
-                        cx.notify();
-                    },
-                ))
+                button(
+                    "prepare-reinstall",
+                    trf("Install {name}", &[("name", &self.version_name(&tag))]),
+                    Kind::Secondary,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.prepare_error = None;
+                    this.prepare_fix = None;
+                    this.reinstall(&release);
+                    cx.notify();
+                }))
             }),
             Some(PrepareFix::Mojang(tag)) => Some(
                 button(

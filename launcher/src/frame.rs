@@ -204,12 +204,7 @@ impl Launcher {
                 self.sidebar_name(room - 90., cx)
                     .flex_1()
                     .min_w_0()
-                    .children(self.sidebar_plays().map(|line| {
-                        ui::text(13., FontWeight::NORMAL, ink::QUIET)
-                            .mt(px(2.))
-                            .truncate()
-                            .child(line)
-                    })),
+                    .children(self.sidebar_version(cx)),
             );
         let play = self.sidebar_play(cx);
         let rows = self.sidebar_rows(cx);
@@ -317,6 +312,39 @@ impl Launcher {
             Some(minecraft) => format!("Horizon {build} · {minecraft}"),
             None => format!("Horizon {build}"),
         })
+    }
+
+    /// The line under the name: for a Horizon instance, what opens the version menu.
+    fn sidebar_version(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let line = self.sidebar_plays()?;
+        let text = ui::text(13., FontWeight::NORMAL, ink::QUIET)
+            .min_w_0()
+            .truncate();
+        if self.selected_instance().is_none_or(|i| i.java.is_some()) {
+            return Some(div().mt(px(2.)).child(text.child(line)));
+        }
+        let trigger = div()
+            .id("sidebar-version")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.8))
+            .child(text.child(line))
+            .child(ui::icon("arrow-down-01", 14., white(ink::QUIET)))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if !this.closed_by_this_press(event) {
+                    this.picker.open = !this.picker.open;
+                }
+                cx.notify();
+            }));
+        Some(
+            div()
+                .relative()
+                .mt(px(2.))
+                .child(keyboard(trigger, &self.theme))
+                .children(self.version_menu(20., cx)),
+        )
     }
 
     /// Play for the selected instance, on any page; None while no version is installed.
@@ -504,8 +532,8 @@ impl Launcher {
         keyboard(el, &self.theme)
     }
 
-    /// The sidebar's foot, `room` px wide: the player at its left, by name where that fits, and
-    /// Settings at its right.
+    /// The sidebar's foot, `room` px wide: the player at its left, by name where that fits,
+    /// Settings at its right, and the launcher's version under them.
     fn sidebar_foot(&mut self, room: f32, cx: &mut Context<Self>) -> Div {
         // The face, the arrow and Settings, with the space around them.
         const REST: f32 = 134.;
@@ -517,14 +545,26 @@ impl Launcher {
         } else {
             self.sidebar_account(wide > room - REST, cx)
         };
-        div()
+        let row = div()
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(4.))
             .child(account)
             .child(div().flex_1())
-            .child(self.sidebar_settings(cx))
+            .child(self.sidebar_settings(cx));
+        let version = trf("Launcher {version}", &[("version", backend::VERSION)]);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(4.))
+            .child(row)
+            .child(
+                ui::text(11.5, FontWeight::NORMAL, ink::QUIET)
+                    .px(px(8.))
+                    .truncate()
+                    .child(version),
+            )
     }
 
     /// The player, with the menu to switch over it. `tight`: only the face.
@@ -649,11 +689,7 @@ impl Launcher {
 
     /// Settings, with a dot while the launcher's own update waits.
     fn sidebar_settings(&self, cx: &mut Context<Self>) -> Div {
-        let updating = match self.self_update {
-            SelfUpdate::Downloading(..) | SelfUpdate::Ready(_) => true,
-            SelfUpdate::Stuck(_) => !self.self_update_hidden,
-            _ => false,
-        };
+        let updating = self.launcher_update().sidebar().is_some();
         div()
             .relative()
             .child(

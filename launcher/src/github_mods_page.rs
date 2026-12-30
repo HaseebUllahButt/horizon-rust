@@ -344,7 +344,7 @@ impl Launcher {
             .child(caps(tr("Add a native mod from GitHub")).text_color(t.muted))
             .child(
                 text(theme::CAPTION).text_color(t.muted).child(
-                    tr("A link to a repository (its latest release), a release, a branch or tag, or a commit. The launcher installs one exact release file or commit, never a branch that moves."),
+                    tr("A repository, release, branch, tag or commit link. You get that exact version, with no surprise changes."),
                 ),
             )
             .child(

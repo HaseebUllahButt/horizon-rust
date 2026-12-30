@@ -235,6 +235,7 @@ impl Launcher {
                     .child(tr("Waiting for Microsoft… the window goes on by itself.")),
             );
         }
+        let card = crate::a11y::dialog("owner-card", card, tr("Sign in to play"));
         div()
             .id("owner-gate")
             .absolute()
