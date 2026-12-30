@@ -174,7 +174,7 @@ impl Sample {
     }
 }
 
-/// The average FPS a change gained over the baseline runs just before and after it, as a
+/// The average FPS a change gained over the baseline runs before and after it, as a
 /// fraction; `None` when it is within the noise, which those two runs' spread may widen.
 pub fn gain(before: &Sample, with: &Sample, after: &Sample, noise: f64) -> Option<f64> {
     let base = (before.avg_fps + after.avg_fps) / 2.0;

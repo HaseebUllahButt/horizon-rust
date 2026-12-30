@@ -367,8 +367,8 @@ fn apply(control: &Control, key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The baseline, then each change that helps the side holding the baseline up, measured between
-/// two runs of the player's own settings so a drift of the machine doesn't pass for a gain.
+/// The player's own settings, then each change that helps the side holding them up, then their
+/// own again, so a drift of the machine doesn't pass for a gain.
 pub(super) fn measure(
     control: &Control,
     work: &Path,
@@ -402,9 +402,8 @@ pub(super) fn measure(
     set_step(lang::get("Measuring your settings"));
     // Thrown away: pipelines, caches and the first load of the scene's assets.
     sample(control, &mut steady)?;
-    let mut last = sample(control, &mut steady)?;
-    let mut baselines = vec![last];
-    let limit = last.limit();
+    let start = sample(control, &mut steady)?;
+    let limit = start.limit();
     let changes: Vec<_> = plan
         .changes
         .into_iter()
@@ -414,7 +413,7 @@ pub(super) fn measure(
                 .any(|c| c.key == change.key && c.helps(limit))
         })
         .collect();
-    let mut suggestions = Vec::new();
+    let mut measured = Vec::new();
     if !changes.is_empty() {
         screenshot(control, &dir.join(BASELINE_SHOT))?;
     }
@@ -428,32 +427,29 @@ pub(super) fn measure(
             ],
         ));
         apply(control, &change.key, &change.value)?;
-        let with = sample(control, &mut steady)?;
-        // Only a change that looks faster gets its picture and a second run of the
-        // player's settings to confirm it.
-        let faster = with.avg_fps > last.avg_fps * (1.0 + NOISE);
-        let shot = format!("{index}.png");
-        if faster {
-            screenshot(control, &dir.join(&shot))?;
-        }
+        measured.push(sample(control, &mut steady)?);
         apply(control, &change.key, &change.before)?;
-        if !faster {
-            continue;
-        }
-        set_step(lang::tr(
-            "Checking against your own settings (%s of %s)",
-            &[&(index + 1).to_string(), &changes.len().to_string()],
-        ));
-        let after = sample(control, &mut steady)?;
-        if let Some(gain) = gain(&last, &with, &after, NOISE) {
+    }
+    let mut baselines = vec![start];
+    let mut suggestions = Vec::new();
+    if !changes.is_empty() {
+        set_step(lang::get("Measuring your settings"));
+        let end = sample(control, &mut steady)?;
+        baselines.push(end);
+        for (index, (change, with)) in changes.iter().zip(&measured).enumerate() {
+            let Some(gain) = gain(&start, with, &end, NOISE) else {
+                continue;
+            };
+            let shot = format!("{index}.png");
+            apply(control, &change.key, &change.value)?;
+            screenshot(control, &dir.join(&shot))?;
+            apply(control, &change.key, &change.before)?;
             suggestions.push(Suggestion {
                 change: change.clone(),
                 gain,
                 screenshot: shot,
             });
         }
-        baselines.push(after);
-        last = after;
     }
     suggestions.sort_by(|a, b| b.gain.total_cmp(&a.gain));
     let results = Results {
