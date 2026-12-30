@@ -28,8 +28,8 @@ These file:line anchors describe the inspected base and must be checked again be
 
 | Route | Current owner and required integration |
 | --- | --- |
-| Shared vanilla dispatch | `crates/horizon-client/src/cauldron.rs:191` private Action; `:206` four maps; `:242` interact; `:265` terminal tag-first branch; `:292` item lookup. Replace the private fixed dispatcher with one resolved dispatcher shared by vanilla and mods. Do not add a second general block-use hook. |
-| Shared prediction result | `crates/horizon-client/src/cauldron.rs:396` outcome runs interact with a dry player. Replace mod execution here with the typed read-only prediction operation. |
+| Shared vanilla dispatch | `crates/horizon-client-rules/src/cauldron.rs:191` private Action; `:206` four maps; `:242` interact; `:265` terminal tag-first branch; `:292` item lookup. Replace the private fixed dispatcher with one resolved dispatcher shared by vanilla and mods. Do not add a second general block-use hook. |
+| Shared prediction result | `crates/horizon-client-rules/src/cauldron.rs:396` outcome runs interact with a dry player. Replace mod execution here with the typed read-only prediction operation. |
 | Authoritative player use | `crates/horizon-client/src/game.rs:7234` calls use_on_cauldron. `game/blocks/cauldrons.rs:28` owns application, with immediate `:40` and transactional `:79` paths. Every selected mod handler must open an action transaction, including ordinary clicks that currently use the immediate path. |
 | Target lookup | `crates/horizon-client/src/game.rs:12338` cauldron_at currently filters a name suffix. Resolve registered BlockKeys instead so custom blocks need no naming convention. |
 | Server connections | `crates/horizon-client/src/game/network/lan_actions/interaction.rs:241` guest_use_item_on reaches use_item under as_guest_at. Both hands, integrated single player, LAN and dedicated server use this authority route. Preserve reach, protection, spectator and secondary-use guards. |

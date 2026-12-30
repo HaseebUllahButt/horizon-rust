@@ -1,0 +1,34 @@
+[package]
+name = "horizon-client-ui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Client dialogs, screens, HUD overlays and screen narration"
+
+[dependencies]
+horizon-assets = { path = "../horizon-assets" }
+horizon-client-core = { path = "../horizon-client-core" }
+horizon-client-render = { path = "../horizon-client-render", default-features = false }
+horizon-command = { path = "../horizon-command" }
+horizon-core = { path = "../horizon-core" }
+horizon-narrator = { path = "../horizon-narrator" }
+horizon-protocol = { path = "../horizon-protocol" }
+log = "0.4"
+mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+winit = "0.30.13"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# winit 0.30.13 with an embedded mode, under the same library name (ios/THIRD_PARTY_NOTICES.md).
+horizon-winit-ios = { path = "../../ios/rust/winit" }
+
+[dev-dependencies]
+# dialog_screen's unit tests switch the text direction in a language only their thread sees.
+horizon-client-core = { path = "../horizon-client-core", features = ["test-language-publication"] }
+png = "0.18"
+
+[lints]
+workspace = true
