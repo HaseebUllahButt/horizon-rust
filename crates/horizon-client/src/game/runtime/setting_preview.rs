@@ -1,0 +1,257 @@
+//! Middle click on a video setting: two pictures of the open world, one with each value, in the
+//! graphics benchmark's before and after view. The settings change in memory only, and only while
+//! a picture is taken.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use horizon_client::benchmark_compare::{Compare, Picture};
+use horizon_client::graphics_ui::Item;
+use horizon_client::options_ui::Event;
+use horizon_client::settings::Settings;
+use horizon_client::text::Text;
+use horizon_client::toasts::SystemToast;
+use horizon_client::{benchmark, lang};
+
+use super::Screen;
+
+pub(in crate::game) struct Preview {
+    item: Item,
+    /// The settings to put back.
+    player: Settings,
+    player_value: String,
+    /// The value on the right: being pictured, or last pictured.
+    other: Settings,
+    other_value: String,
+    shot: Option<Shot>,
+    /// The player's picture, until the view opens with it.
+    before: Option<Picture>,
+    /// The view, while it is away for another picture.
+    view: Option<Compare>,
+    hide_gui: bool,
+}
+
+struct Shot {
+    of_player: bool,
+    done: Receiver<Result<(), String>>,
+    path: PathBuf,
+}
+
+impl Preview {
+    /// Chunks only arrive while the world runs.
+    fn moves_the_view(&self) -> bool {
+        self.player.render_distance != self.other.render_distance
+    }
+}
+
+impl super::Game<'_> {
+    /// Whether a picture is being taken: the menu is away and the input is held.
+    pub(in crate::game) fn preview_capturing(&self) -> bool {
+        self.ui.preview.as_ref().is_some_and(|p| p.shot.is_some())
+    }
+
+    /// Whether the picture being taken is one to zoom into, drawn finer than the window.
+    pub(in crate::game) fn preview_is_fine(&self) -> bool {
+        self.preview_capturing() && self.ui.preview.as_ref().is_some_and(|p| !p.item.sampled())
+    }
+
+    /// Whether the menu must not pause the world, for the chunks a picture waits for.
+    pub(in crate::game) fn preview_runs_the_world(&self) -> bool {
+        self.preview_capturing() && self.ui.preview.as_ref().is_some_and(|p| p.moves_the_view())
+    }
+
+    /// The middle click on the video settings screen.
+    pub(in crate::game) fn preview_setting_at_cursor(&mut self) {
+        if self.ui.preview.is_some() || self.ui.options.compare.is_some() {
+            return;
+        }
+        let (size, cursor) = (self.gui_size(), self.cursor.input());
+        let Some(item) = self.ui.options.setting_at(&self.settings, size, cursor) else {
+            return;
+        };
+        if !item.pictured() {
+            return self.preview_note("No picture difference");
+        }
+        if self.title.is_some() {
+            return self.preview_note("Open a world to compare settings");
+        }
+        let player_value = self.ui.options.setting_text(&self.settings, item).1;
+        let Some(other) =
+            self.ui
+                .options
+                .stepped_setting(&self.settings, item, false, &self.settings)
+        else {
+            return self.preview_note("This setting can't be changed right now");
+        };
+        let other_value = self.ui.options.setting_text(&other, item).1;
+        // What the player chose is on disk before anything else is held in memory.
+        self.settings.save(&Self::options_path());
+        self.ui.preview = Some(Box::new(Preview {
+            item,
+            player: self.settings.clone(),
+            player_value,
+            other,
+            other_value,
+            shot: None,
+            before: None,
+            view: None,
+            hide_gui: self.ui.hide_gui,
+        }));
+        self.take_preview(true);
+    }
+
+    /// Another value for the right side of the open view.
+    pub(in crate::game) fn step_preview(&mut self, back: bool) {
+        let Some(mut preview) = self.ui.preview.take() else {
+            return;
+        };
+        if preview.shot.is_none()
+            && let Some(other) =
+                self.ui
+                    .options
+                    .stepped_setting(&preview.other, preview.item, back, &preview.player)
+        {
+            preview.view = self.ui.options.compare.take();
+            preview.other_value = self.ui.options.setting_text(&other, preview.item).1;
+            preview.other = other;
+            self.ui.preview = Some(preview);
+            self.take_preview(false);
+        } else {
+            self.ui.preview = Some(preview);
+        }
+    }
+
+    /// Wears one side's settings and asks for its picture.
+    fn take_preview(&mut self, of_player: bool) {
+        let Some(preview) = &self.ui.preview else {
+            return;
+        };
+        let mut worn = if of_player {
+            preview.player.clone()
+        } else {
+            preview.other.clone()
+        };
+        let full_view = preview.moves_the_view() && self.has_singleplayer_server();
+        worn.hold_saves = true;
+        worn.horizon.dynamic_resolution = false;
+        let window = self.window.as_ref().map_or(0, |w| w.inner_size().width);
+        worn.horizon.screenshot_quality = super::graphics_tuning::picture_quality(window);
+        self.ui.hide_gui = true;
+        self.apply_preview_settings(worn);
+        let dir = horizon_client::logging::player_dir().join("graphics-preview");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            return self.abandon_preview(Some(&error.to_string()));
+        }
+        let path = dir.join(if of_player { "before.png" } else { "after.png" });
+        let requests = self
+            .control
+            .get_or_insert_with(horizon_client::control::Server::local)
+            .sender();
+        let done = benchmark::take_picture(requests, path.clone(), full_view);
+        if let Some(preview) = &mut self.ui.preview {
+            preview.shot = Some(Shot {
+                of_player,
+                done,
+                path,
+            });
+        }
+    }
+
+    fn apply_preview_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+        if let Err(error) = self.handle_option_events(vec![Event::Changed]) {
+            log::warn!("Horizon setting preview: couldn't apply the settings: {error}");
+        }
+    }
+
+    /// Called every frame.
+    pub(in crate::game) fn tick_preview(&mut self) {
+        let Some(preview) = &self.ui.preview else {
+            return;
+        };
+        let Some(shot) = &preview.shot else {
+            // The view closed, or the screen under it did.
+            if self.ui.options.compare.is_none() || self.screen != Screen::Options {
+                self.ui.preview = None;
+                self.ui.options.compare = None;
+            }
+            return;
+        };
+        if self.screen != Screen::Options {
+            return self.abandon_preview(None);
+        }
+        let done = match shot.done.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(done) => done,
+            Err(TryRecvError::Disconnected) => Err("the preview thread ended".to_owned()),
+        };
+        let (of_player, path) = (shot.of_player, shot.path.clone());
+        let picture = done
+            .and_then(|()| super::options::load_picture(&path).map_err(|error| error.to_string()));
+        let _ = std::fs::remove_file(path);
+        match picture {
+            Err(error) => self.abandon_preview(Some(&error)),
+            Ok(picture) if of_player => {
+                if let Some(preview) = &mut self.ui.preview {
+                    preview.before = Some(picture);
+                }
+                self.take_preview(false);
+            }
+            Ok(picture) => self.show_preview(picture),
+        }
+    }
+
+    /// Puts the player's settings back and opens the view on the two pictures.
+    fn show_preview(&mut self, after: Picture) {
+        let Some(mut preview) = self.ui.preview.take() else {
+            return;
+        };
+        preview.shot = None;
+        self.ui.hide_gui = preview.hide_gui;
+        self.apply_preview_settings(preview.player.clone());
+        let name = lang::tr("After: %s", &[&preview.other_value]);
+        if let Some(mut view) = preview.view.take() {
+            view.set_after(after, name);
+            self.ui.options.compare = Some(view);
+        } else if let Some(before) = preview.before.take() {
+            let title = self
+                .ui
+                .options
+                .setting_text(&preview.player, preview.item)
+                .0;
+            if let Err(error) = self.show_comparison([before, after], title) {
+                log::warn!("Horizon setting preview: couldn't show the pictures: {error}");
+                return;
+            }
+            if let Some(view) = &mut self.ui.options.compare {
+                view.names = [lang::tr("Before: %s", &[&preview.player_value]), name];
+                view.steps = true;
+            }
+        }
+        self.ui.preview = Some(preview);
+    }
+
+    /// Stops a picture being taken and puts the player's settings back.
+    pub(in crate::game) fn abandon_preview(&mut self, error: Option<&str>) {
+        let Some(preview) = self.ui.preview.take() else {
+            return;
+        };
+        benchmark::drop_picture();
+        self.ui.hide_gui = preview.hide_gui;
+        self.apply_preview_settings(preview.player);
+        // An open view keeps its pictures, but has no settings left to step from.
+        self.ui.options.compare = preview.view.map(|mut view| {
+            view.steps = false;
+            view
+        });
+        if let Some(error) = error {
+            log::warn!("Horizon setting preview: {error}");
+            self.preview_note("Couldn't take the pictures");
+        }
+    }
+
+    fn preview_note(&mut self, note: &str) {
+        let toast = SystemToast::new(Text::literal(lang::get(note)), None);
+        self.narrator_toast = self.add_system_toast(toast);
+    }
+}

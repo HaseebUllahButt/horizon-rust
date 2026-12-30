@@ -1650,13 +1650,15 @@ impl Game<'_> {
                 arg(1)?;
                 let path = self.control_screenshot_path(line)?;
                 self.settle_native_shader_pack();
+                // The graphics benchmark's pictures are zoomed into, as a setting's may be.
+                let fine = self.options.benchmark.as_deref() == Some("suggest")
+                    || self.preview_is_fine();
                 let renderer = self.renderer.as_mut().ok_or("no renderer yet")?;
                 super::pending_screenshot::begin(
                     &mut self.pending_screenshot,
                     &mut renderer.screenshot,
                     path.trim().into(),
-                    // The graphics benchmark's pictures are zoomed into.
-                    self.options.benchmark.as_deref() == Some("suggest"),
+                    fine,
                     reply,
                     Instant::now(),
                 )?;

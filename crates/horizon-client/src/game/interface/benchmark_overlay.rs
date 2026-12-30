@@ -42,6 +42,15 @@ impl Game<'_> {
 
     /// The person's Stop click or Escape ends the worker. True: the event was the panel's.
     pub(in crate::game) fn benchmark_overlay_input(&mut self, event: &WindowEvent) -> bool {
+        if self.preview_capturing() {
+            let escape = matches!(event, WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape));
+            if escape {
+                self.abandon_preview(None);
+            }
+            return escape;
+        }
         if benchmark::step().is_none() {
             return false;
         }
@@ -73,6 +82,27 @@ impl Game<'_> {
             return true;
         }
         false
+    }
+
+    /// Over the world while a setting's pictures are taken, and left out of them.
+    pub(super) fn draw_preview_note(&mut self, batch: &mut HudBatch) {
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.screenshot.is_some())
+        {
+            return;
+        }
+        let w = batch.width;
+        ui::centered_text(
+            batch,
+            &self.gui.atlas,
+            &Text::literal(lang::get("Taking pictures… (Esc to stop)")),
+            0.0,
+            8.0,
+            w,
+            u32::MAX,
+        );
     }
 
     /// Drawn after everything, F1's hidden HUD included, and left out of the pictures.

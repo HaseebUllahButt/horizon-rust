@@ -37,6 +37,13 @@ fn read_picture(path: &std::path::Path) -> Result<([u32; 2], Vec<u8>)> {
     Ok(([info.width, info.height], rgba))
 }
 
+pub(in crate::game) fn load_picture(
+    path: &std::path::Path,
+) -> Result<horizon_client::benchmark_compare::Picture> {
+    read_picture(path)
+        .map(|(size, rgba)| horizon_client::benchmark_compare::Picture::new(size, rgba))
+}
+
 /// `CommonLinks.ACCESSIBILITY_HELP`, the Accessibility page's footer link.
 pub(super) const ACCESSIBILITY_HELP_LINK: &str = "https://aka.ms/MinecraftJavaAccessibility";
 
@@ -322,14 +329,22 @@ impl Game<'_> {
 
     /// Loads a suggestion's two pictures and shows them.
     fn compare_benchmark_pictures(&mut self, index: usize) -> Result<()> {
-        use horizon_client::benchmark_compare::{Compare, Picture};
         let view = super::graphics_tuning::shown().ok_or("no benchmark")?;
         let suggestion = view.suggestions.get(index).ok_or("no such suggestion")?;
         let [before, after] = suggestion.pictures.as_ref().ok_or("no pictures")?;
-        let load = |path: &std::path::Path| {
-            read_picture(path).map(|(size, rgba)| Picture::new(size, rgba))
-        };
-        let pictures = [load(before)?, load(after)?];
+        let pictures = [load_picture(before)?, load_picture(after)?];
+        self.show_comparison(
+            pictures,
+            horizon_client::graphics_ui::suggestion_name(suggestion),
+        )
+    }
+    /// Opens the before and after view on two pictures of one size.
+    pub(in crate::game) fn show_comparison(
+        &mut self,
+        pictures: [horizon_client::benchmark_compare::Picture; 2],
+        title: String,
+    ) -> Result<()> {
+        use horizon_client::benchmark_compare::Compare;
         // Only the shown part is drawn from, at the window's own size.
         let [width, height] = pictures[0].size();
         let across = self
@@ -343,7 +358,7 @@ impl Game<'_> {
         ];
         let blank = vec![0; size[0] as usize * size[1] as usize * 4];
         let mut textures = [0; 2];
-        for (side, name) in ["horizon:benchmark_before", "horizon:benchmark_after"]
+        for (side, name) in ["horizon:compare_before", "horizon:compare_after"]
             .into_iter()
             .enumerate()
         {
@@ -371,12 +386,7 @@ impl Game<'_> {
                 .ok_or("texture not kept")?
                 .0;
         }
-        self.ui.options.compare = Some(Compare::new(
-            pictures,
-            textures,
-            size,
-            horizon_client::graphics_ui::suggestion_name(suggestion),
-        ));
+        self.ui.options.compare = Some(Compare::new(pictures, textures, size, title));
         self.refill_benchmark_compare()
     }
 
@@ -389,7 +399,7 @@ impl Game<'_> {
             return Ok(());
         };
         let size = compare.size;
-        for (name, part) in ["horizon:benchmark_before", "horizon:benchmark_after"]
+        for (name, part) in ["horizon:compare_before", "horizon:compare_after"]
             .into_iter()
             .zip(&parts)
         {
@@ -774,6 +784,7 @@ impl Game<'_> {
                     );
                 }
                 Event::ButtonClick => self.audio.play_button_click(),
+                Event::CompareStep { back } => self.step_preview(back),
                 Event::GraphicsBenchmark(action) => {
                     // The title remains interactive after resource loading hands it off to Game.
                     if self.title.is_some() {

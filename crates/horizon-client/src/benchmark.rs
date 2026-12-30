@@ -21,7 +21,8 @@ mod sampler;
 mod suggest;
 pub use suggest::{
     Event as InGameEvent, InGame, PLAN_FILE, RESULTS_DIR, RESULTS_FILE,
-    SCENARIO as SUGGEST_SCENARIO, STOPPED_EXIT, cancel, clear_step, start_in_game, step,
+    SCENARIO as SUGGEST_SCENARIO, STOPPED_EXIT, cancel, clear_step, drop_picture, start_in_game,
+    step, take_picture,
 };
 
 pub const SEED: i64 = 1234;
@@ -793,7 +794,7 @@ fn wait_loaded(control: &Control, near: impl Fn(&Value) -> bool) -> Result<Insta
 fn wait_loaded_with(
     control: &Control,
     near: impl Fn(&Value) -> bool,
-    seen: &mut dyn FnMut(&Value),
+    seen: &mut dyn FnMut(&mut Value),
 ) -> Result<Instant, String> {
     let deadline = Instant::now() + LOAD_LIMIT;
     let (mut last, mut changed, mut meshing) = (None, Instant::now(), Instant::now());
@@ -803,8 +804,8 @@ fn wait_loaded_with(
         if suggest::cancelled() {
             return Err("stopped".to_owned());
         }
-        let s = control.status();
-        seen(&s);
+        let mut s = control.status();
+        seen(&mut s);
         let now = Instant::now();
         let position = &s["player"]["position"];
         if position.is_null()

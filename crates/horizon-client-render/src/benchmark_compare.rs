@@ -1,5 +1,6 @@
-//! A graphics benchmark suggestion's two pictures over each other, with a slider that moves the
-//! line between them: without it on the left, with it on the right.
+//! Two pictures of a setting over each other, with a slider that moves the line between them:
+//! before on the left, after on the right. The graphics benchmark's suggestions and the settings
+//! screen's middle click both show their pictures here.
 
 use winit::keyboard::KeyCode;
 
@@ -65,12 +66,15 @@ impl Picture {
             .find(|(size, _)| size[0] as f32 / zoom >= out[0] as f32)
             .unwrap_or(&self.levels[0]);
         let (w, h) = (*w as usize, *h as usize);
+        // Past the picture's own pixels they show as they are, not smeared into each other.
+        let magnified = w as f32 / zoom < out[0] as f32;
         // Each drawn pixel's two source columns or rows and how far it is between them.
         let taps = |count: u32, side: usize, from: f32| -> Vec<(usize, usize, f32)> {
             (0..count)
                 .map(|i| {
                     let at = (from + (i as f32 + 0.5) / count as f32 / zoom) * side as f32 - 0.5;
                     let at = at.clamp(0.0, (side - 1) as f32);
+                    let at = if magnified { at.round() } else { at };
                     let low = at as usize;
                     (low, (low + 1).min(side - 1), at - low as f32)
                 })
@@ -92,6 +96,17 @@ impl Picture {
     }
 }
 
+/// What a press in the comparison asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Nothing,
+    Done,
+    /// The setting's next value on the right, or with `back` its previous one.
+    Step {
+        back: bool,
+    },
+}
+
 pub struct Compare {
     /// The dynamic textures holding the shown part of each picture, without and with the change.
     pub textures: [u32; 2],
@@ -101,6 +116,10 @@ pub struct Compare {
     /// The zoom and origin the textures were last filled for.
     filled: Option<(f32, [f32; 2])>,
     pub title: String,
+    /// What each side is called: "Before" and "After", or each with the setting's value.
+    pub names: [String; 2],
+    /// Whether the right side's value can be changed here.
+    pub steps: bool,
     pub split: f32,
     pub dragging: bool,
     zoom: f32,
@@ -113,6 +132,8 @@ struct Layout {
     picture: [f32; 4],
     slider: (f32, f32, f32),
     done: (f32, f32, f32),
+    /// The previous and next value's buttons, beside Done.
+    steps: [(f32, f32, f32); 2],
 }
 
 impl Compare {
@@ -124,11 +145,20 @@ impl Compare {
             pictures,
             filled: None,
             title,
+            names: [lang::get("Before"), lang::get("After")],
+            steps: false,
             split: 0.5,
             dragging: false,
             zoom: 1.0,
             origin: [0.0; 2],
         }
+    }
+
+    /// Puts another picture on the right, keeping the zoom and the line where they are.
+    pub fn set_after(&mut self, picture: Picture, name: String) {
+        self.pictures[1] = picture;
+        self.names[1] = name;
+        self.filled = None;
     }
 
     /// The textures' new pixels, when the shown part has changed.
@@ -147,6 +177,7 @@ impl Compare {
             picture: [(w - iw) / 2.0, 18.0, iw, ih],
             slider: ((w - sw) / 2.0, h - 46.0, sw),
             done: ((w - 100.0) / 2.0, h - 23.0, 100.0),
+            steps: [-84.0, 54.0].map(|x| (w / 2.0 + x, h - 23.0, 30.0)),
         }
     }
 
@@ -200,14 +231,14 @@ impl Compare {
             w,
             u32::MAX,
         );
-        for (name, at) in [("Before", x), ("After", x + iw - 60.0)] {
+        for (name, at) in self.names.iter().zip([x, x + iw - 140.0]) {
             ui::centered_text(
                 batch,
                 atlas,
-                &Text::literal(lang::get(name)),
+                &Text::literal(name.clone()),
                 at,
                 y + 4.0,
-                60.0,
+                140.0,
                 u32::MAX,
             );
         }
@@ -237,15 +268,36 @@ impl Compare {
             true,
             over(cursor, l.done),
         );
+        if self.steps {
+            for (label, at) in ["<", ">"].into_iter().zip(l.steps) {
+                let (x, y, w) = at;
+                ui::button(
+                    batch,
+                    atlas,
+                    x,
+                    y,
+                    w,
+                    20.0,
+                    &Text::literal(label),
+                    true,
+                    over(cursor, at),
+                );
+            }
+        }
     }
 
-    /// A press, or a drag with `drag`, at `cursor`. True: Done was pressed.
-    pub(crate) fn click(&mut self, cursor: (f32, f32), size: (f32, f32), drag: bool) -> bool {
+    /// A press, or a drag with `drag`, at `cursor`.
+    pub(crate) fn click(&mut self, cursor: (f32, f32), size: (f32, f32), drag: bool) -> Click {
         let l = self.layout(size);
         let (x, _, sw) = l.slider;
         if !drag {
             if over(cursor, l.done) {
-                return true;
+                return Click::Done;
+            }
+            if self.steps
+                && let Some(i) = l.steps.iter().position(|&at| over(cursor, at))
+            {
+                return Click::Step { back: i == 0 };
             }
             self.dragging = over(cursor, l.slider);
         }
@@ -256,7 +308,7 @@ impl Compare {
         } else if (px..=px + iw).contains(&cursor.0) && (py..=py + ih).contains(&cursor.1) {
             self.split = ((cursor.0 - px) / iw).clamp(0.0, 1.0);
         }
-        false
+        Click::Nothing
     }
 
     /// True: the key closes the comparison.
@@ -297,15 +349,40 @@ mod tests {
     }
 
     #[test]
+    fn zoomed_past_its_pixels_a_picture_shows_them_unmixed() {
+        let pixels = [[0; 4], [255; 4], [0; 4], [255; 4]].concat();
+        let picture = Picture::new([2, 2], pixels);
+        let part = picture.part([0.0; 2], 2.0, [4, 4]);
+        assert!(part.iter().all(|&v| v == 0 || v == 255));
+    }
+
+    #[test]
     fn dragging_across_the_picture_moves_the_line_and_done_closes() {
         let mut compare = compare();
         let size = (320.0, 246.0);
         // The picture is 320 by 180, from y 18.
-        assert!(!compare.click((80.0, 100.0), size, false));
+        assert_eq!(compare.click((80.0, 100.0), size, false), Click::Nothing);
         assert!((compare.split - 0.25).abs() < 1e-6);
-        assert!(!compare.click((240.0, 100.0), size, true));
+        assert_eq!(compare.click((240.0, 100.0), size, true), Click::Nothing);
         assert!((compare.split - 0.75).abs() < 1e-6);
-        assert!(compare.click((160.0, 233.0), size, false));
+        assert_eq!(compare.click((160.0, 233.0), size, false), Click::Done);
+    }
+
+    #[test]
+    fn the_value_buttons_step_both_ways_only_where_a_setting_can() {
+        let mut compare = compare();
+        let size = (320.0, 246.0);
+        let [previous, next] = [(91.0, 233.0), (229.0, 233.0)];
+        assert_eq!(compare.click(previous, size, false), Click::Nothing);
+        compare.steps = true;
+        assert_eq!(
+            compare.click(previous, size, false),
+            Click::Step { back: true }
+        );
+        assert_eq!(
+            compare.click(next, size, false),
+            Click::Step { back: false }
+        );
     }
 
     #[test]

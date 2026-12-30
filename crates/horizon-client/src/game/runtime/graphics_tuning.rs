@@ -722,7 +722,7 @@ fn percent_faster(current: f64, other: f64) -> i32 {
 const PICTURE_WIDTH: u32 = 10240;
 
 /// The screenshot quality for pictures to zoom deep into, at a `window` this wide.
-fn picture_quality(window: u32) -> u32 {
+pub(super) fn picture_quality(window: u32) -> u32 {
     [8, 4]
         .into_iter()
         .find(|quality| window.saturating_mul(*quality) <= PICTURE_WIDTH)

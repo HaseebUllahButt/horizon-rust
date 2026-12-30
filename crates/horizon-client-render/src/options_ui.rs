@@ -1789,6 +1789,10 @@ pub enum Event {
     Changed,
     /// A player explicitly requested a local graphics benchmark action.
     GraphicsBenchmark(crate::graphics_ui::BenchmarkAction),
+    /// The before and after view asked for the setting's next or previous value.
+    CompareStep {
+        back: bool,
+    },
     /// The reduced-debug-info option rebuilt the debug entry list.
     DebugEntriesChanged,
     /// A slider is being dragged: apply settings live but defer saving.
@@ -2589,6 +2593,31 @@ impl OptionsUi {
         if page != Page::Main {
             self.push(page);
         }
+    }
+    /// The graphics setting whose row is at `at`, when a video settings screen is open.
+    pub fn setting_at(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        at: (f32, f32),
+    ) -> Option<crate::graphics_ui::Item> {
+        Self::graphics_page(self.page())?;
+        self.graphics.row_under(s, size, at)
+    }
+    /// `s` with `item` one value on (`back`: one back), passing over the one it has in `not`;
+    /// `None` when it has no other value to take now.
+    pub fn stepped_setting(
+        &self,
+        s: &Settings,
+        item: crate::graphics_ui::Item,
+        back: bool,
+        not: &Settings,
+    ) -> Option<Settings> {
+        self.graphics.screen.stepped(s, item, back, not)
+    }
+    /// A graphics setting's name and the value it has in `s`.
+    pub fn setting_text(&self, s: &Settings, item: crate::graphics_ui::Item) -> (String, String) {
+        self.graphics.screen.name_and_value(s, item)
     }
     /// Turns an open graphics screen to its benchmark page.
     pub fn show_benchmark(&mut self) {
@@ -3573,11 +3602,17 @@ impl OptionsUi {
             if right {
                 return Vec::new();
             }
-            if compare.click((x, y), size, drag) {
-                self.compare = None;
-                return vec![Event::ButtonClick];
-            }
-            return Vec::new();
+            use crate::benchmark_compare::Click;
+            return match compare.click((x, y), size, drag) {
+                Click::Nothing => Vec::new(),
+                Click::Done => {
+                    self.compare = None;
+                    vec![Event::ButtonClick]
+                }
+                Click::Step { back } => {
+                    vec![Event::ButtonClick, Event::CompareStep { back }]
+                }
+            };
         }
         let touch_relative = self.touch_relative_drag;
         if self.page() == Page::HdrCalibration

@@ -2336,6 +2336,16 @@ impl<S: Screen> Shell<S> {
         let lines = view.lines.iter();
         lines.filter_map(move |l| Some((&view.rows[l.setting?], top + l.y - scroll)))
     }
+    /// The row under the pointer at `at`.
+    pub(crate) fn row_under(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        at: (f32, f32),
+    ) -> Option<S::Row> {
+        let view = self.view(s, size);
+        self.row_at(&view, at).map(|(row, _)| row.id)
+    }
     /// The row under the pointer, inside the list's view, and where it is.
     fn row_at<'a>(
         &self,

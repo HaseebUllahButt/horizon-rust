@@ -1500,6 +1500,56 @@ fn max_workers() -> u32 {
 }
 
 impl Item {
+    /// Whether two pictures of the world can differ by this setting: not by what only paces
+    /// frames, sets the window, or changes what a still picture leaves out.
+    pub fn pictured(self) -> bool {
+        use crate::extras::Item as E;
+        self.sampled()
+            || matches!(
+                self,
+                Item::Vanilla(
+                    Opt::RenderDistance
+                        | Opt::EntityDistance
+                        | Opt::Gamma
+                        | Opt::Clouds
+                        | Opt::CloudRange
+                        | Opt::SmoothLighting
+                        | Opt::BiomeBlend
+                        | Opt::EntityShadows
+                        | Opt::CutoutLeaves
+                        | Opt::ImprovedTransparency
+                        | Opt::BetterGrass
+                        | Opt::WeatherRadius
+                ) | Item::Horizon(
+                    H::LodDistance
+                        | H::FarDetail
+                        | H::LeafCulling
+                        | H::OpaqueIce
+                        | H::Sky
+                        | H::Fog
+                        | H::Weather
+                        | H::SimpleDistantChunks
+                        | H::SimpleDistantDecorations
+                        | H::SimpleDistantMobs
+                ) | Item::Extra(E::Fullbright | E::DynamicLights)
+            )
+    }
+    /// Whether this setting is about how the window's own pixels are sampled, which a picture
+    /// drawn finer than the window would smooth away.
+    pub fn sampled(self) -> bool {
+        matches!(
+            self,
+            Item::Vanilla(Opt::Mipmaps | Opt::TextureFiltering | Opt::MaxAnisotropy)
+                | Item::Horizon(
+                    H::Preset
+                        | H::DitherCutoutMips
+                        | H::ResolutionScale
+                        | H::Antialiasing
+                        | H::Upscaling
+                        | H::UpscalingSharpness
+                )
+        )
+    }
     /// False for a setting whose system is not in Horizon yet (`Opt::available`).
     fn available(self) -> bool {
         !matches!(self, Item::Vanilla(o) if !o.available())
@@ -2086,6 +2136,43 @@ const BENCHMARK_MAIN: [Item; 7] = [
     Item::Horizon(H::ShaderPacks),
 ];
 
+impl GraphicsScreen {
+    pub(crate) fn name_and_value(&self, s: &Settings, item: Item) -> (String, String) {
+        let (name, value) = parts(item, s, &self.output);
+        (name, value.unwrap_or_default())
+    }
+    /// See [`crate::options_ui::OptionsUi::stepped_setting`].
+    pub(crate) fn stepped(
+        &self,
+        s: &Settings,
+        item: Item,
+        back: bool,
+        not: &Settings,
+    ) -> Option<Settings> {
+        // The slider's place too: it tells values apart before the language has loaded.
+        let shown = |s: &Settings| (item.slider(s), item.label(s, &self.output).plain());
+        let not = shown(not);
+        let mut next = s.clone();
+        for _ in 0..16 {
+            if let Some(at) = item.slider(&next) {
+                // A slider jumps an eighth of its track, far enough to see (one chunk more
+                // would not be), and from an end goes to the other.
+                let stops = item.slider_steps().map_or(0.0, |n| 1.0 / n.max(1) as f32);
+                let jump = stops.max(0.125) * if back { -1.0 } else { 1.0 };
+                let end = if back { 0.0 } else { 1.0 };
+                let to = if at == end { 1.0 - end } else { at + jump };
+                item.set_slider(&mut next, to.clamp(0.0, 1.0), &self.output);
+            } else {
+                item.cycle(&mut next, back, self.framebuffer, &self.output);
+            }
+            if shown(&next) != not {
+                return Some(next);
+            }
+        }
+        None
+    }
+}
+
 impl Screen for GraphicsScreen {
     type Page = Page;
     type Row = Item;
@@ -2312,6 +2399,29 @@ mod tests {
             .find(|page| page.id == Page::Advanced)
             .unwrap()
             .name
+    }
+
+    #[test]
+    fn a_pictured_setting_steps_to_a_value_that_shows() {
+        let screen = ui().screen;
+        let s = Settings {
+            render_distance: 12,
+            ..Default::default()
+        };
+        let step = |item: Item, back| {
+            screen
+                .stepped(&s, item, back, &s)
+                .unwrap_or_else(|| panic!("{item:?} {back}"))
+        };
+        let distance = Item::Vanilla(Opt::RenderDistance);
+        assert!(step(distance, false).render_distance >= 20);
+        assert_eq!(step(distance, true).render_distance, 2);
+        assert!(
+            step(Item::Horizon(H::LodDistance), false)
+                .horizon
+                .lod_distance
+                > 0
+        );
     }
 
     #[test]

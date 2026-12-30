@@ -71,8 +71,19 @@ const LOD_STALLED: Duration = Duration::from_secs(15);
 
 /// [`wait_loaded`], then the distant terrain too: a flight over tiles still being sampled
 /// would measure their generation, and a picture would miss them.
-fn wait_scene(control: &Control, near: impl Fn(&serde_json::Value) -> bool) -> Result<(), String> {
-    wait_loaded(control, near)?;
+fn wait_scene(
+    control: &Control,
+    near: impl Fn(&serde_json::Value) -> bool,
+    full_view: bool,
+) -> Result<(), String> {
+    if full_view {
+        wait_loaded(control, near)?;
+    } else {
+        // A server may send less than the render distance asks: wait for stillness only.
+        wait_loaded_with(control, near, &mut |status| {
+            status["render_distance"] = 0.into();
+        })?;
+    }
     let began = Instant::now();
     let (mut last, mut changed) = (None, Instant::now());
     while began.elapsed() < super::LOAD_LIMIT {
@@ -223,10 +234,40 @@ fn place_fixtures(control: &Control, world: &Path) -> Result<(), String> {
 fn sample(control: &Control, steady: &mut Vec<(Instant, Instant)>) -> Result<Sample, String> {
     let (name, start, end, pitch) = SCENES[1];
     hold_scene(control, start, end, pitch)?;
-    wait_scene(control, near(start))?;
+    wait_scene(control, near(start), true)?;
     control.call("benchmark-fixture particle campfire_signal_smoke -1100.5 108 -450 3 1 4 96")?;
     let frames: Frames = fly(control, name, start, end, FLIGHT_SECONDS, pitch, steady)?;
     Ok(Sample::of(&frames))
+}
+
+/// The open world as it stands, once what a setting just changed has drawn: the before and
+/// after view's picture. With `full_view`, not before the whole view is loaded.
+pub fn take_picture(
+    requests: Sender<Request>,
+    path: PathBuf,
+    full_view: bool,
+) -> Receiver<Result<(), String>> {
+    CANCEL.store(false, Ordering::Relaxed);
+    let (done, received) = mpsc::channel();
+    thread::Builder::new()
+        .name("horizon-preview".into())
+        .spawn(move || {
+            let control = Control(requests);
+            thread::sleep(APPLY);
+            let shot = wait_scene(&control, |_| true, full_view).and_then(|()| {
+                control
+                    .call(&format!("screenshot {}", path.display()))
+                    .map(drop)
+            });
+            let _ = done.send(shot);
+        })
+        .expect("spawn the preview thread");
+    received
+}
+
+/// Makes a running [`take_picture`] give up.
+pub fn drop_picture() {
+    CANCEL.store(true, Ordering::Relaxed);
 }
 
 /// A frozen picture from one place, so two differ only by the setting between them.
@@ -235,7 +276,7 @@ fn screenshot(control: &Control, path: &std::path::Path) -> Result<(), String> {
     let at = [x, 112.0, z + 55.0];
     hold_scene(control, at, end, 14.0)?;
     control.call(&format!("look {:.3} 14", yaw(at, end)))?;
-    wait_scene(control, near(at))?;
+    wait_scene(control, near(at), true)?;
     control.call("command tick freeze")?;
     thread::sleep(Duration::from_millis(500));
     let shot = control.call(&format!("screenshot {}", path.display()));
