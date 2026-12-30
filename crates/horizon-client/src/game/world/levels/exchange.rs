@@ -10,7 +10,8 @@ mod entities;
 #[path = "exchange/ticks.rs"]
 mod ticks;
 
-use super::{Dim, Game, ItemEntity, Mob, SaveDir, Ticks, World, boats, machines, persist};
+use super::{Dim, Game, ItemEntity, Mob, SaveDir, Ticks, World, boats, persist};
+use crate::game::machines;
 use horizon_client::{
     chunk::EntityRead,
     join_seq::{JoinList, visibility},
