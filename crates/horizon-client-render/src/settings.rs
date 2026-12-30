@@ -845,6 +845,7 @@ impl Settings {
             video_modes: self.video_modes.clone(),
             startup_api: self.startup_api,
             fullbright_held: self.fullbright_held,
+            hold_saves: self.hold_saves,
             shader_packs: self.shader_packs.clone(),
             shader_options: self.shader_options.clone(),
             running_pack: self.running_pack.clone(),
