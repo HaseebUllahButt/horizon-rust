@@ -2,7 +2,7 @@
 //! freshly generated chunk has some hundred ticks, and a compound for each took longer to build,
 //! write and free than the rest of the record's tree.
 use super::section_nbt::{named, write_sections};
-use super::{Lists, NamedTag, Record, SavedTick, fluid_name, string};
+use super::{Folder, Lists, NamedTag, Record, SavedTick, fluid_name, string};
 use horizon_core::nbt::{self, Limits, RawEntry};
 use horizon_world::region::RETAINED_DECODE_BYTES;
 use std::{cell::Cell, io};
@@ -15,19 +15,25 @@ thread_local! {
         const { Cell::new([Vec::new(), Vec::new(), Vec::new()]) };
 }
 
+/// Give back the idle worker's tick list and record buffers.
+pub(super) fn release_scratch() {
+    BUFFERS.set(Default::default());
+}
+
 impl Record {
     /// Hands `then` the bytes [`Record::tag`] would be written as, with the tick lists last in the
     /// root compound; `None` for a record without a tag.
     pub(super) fn with_bytes<T>(
         &self,
         limits: Limits,
+        folder: Folder,
         then: impl FnOnce(&[u8]) -> io::Result<T>,
     ) -> io::Result<Option<T>> {
         let [mut ticks, mut sections, mut bytes] = BUFFERS.take();
         ticks.clear();
         sections.clear();
         bytes.clear();
-        let written = self.write_bytes(limits, &mut ticks, &mut sections, &mut bytes)?;
+        let written = self.write_bytes(limits, folder, &mut ticks, &mut sections, &mut bytes)?;
         let result = written.then(|| then(&bytes)).transpose();
         BUFFERS.set([ticks, sections, bytes].map(|buffer| {
             if buffer.capacity() > RETAINED_DECODE_BYTES {
@@ -41,11 +47,16 @@ impl Record {
 
     /// The bytes [`Record::with_bytes`] hands out, appended to an empty `bytes`; false for a record
     /// without a tag.
-    pub(super) fn bytes_into(&self, limits: Limits, bytes: &mut Vec<u8>) -> io::Result<bool> {
+    pub(super) fn bytes_into(
+        &self,
+        limits: Limits,
+        folder: Folder,
+        bytes: &mut Vec<u8>,
+    ) -> io::Result<bool> {
         let [mut ticks, mut sections, kept] = BUFFERS.take();
         ticks.clear();
         sections.clear();
-        let written = self.write_bytes(limits, &mut ticks, &mut sections, bytes);
+        let written = self.write_bytes(limits, folder, &mut ticks, &mut sections, bytes);
         BUFFERS.set([ticks, sections, kept]);
         written
     }
@@ -53,6 +64,7 @@ impl Record {
     fn write_bytes(
         &self,
         limits: Limits,
+        folder: Folder,
         ticks: &mut Vec<u8>,
         sections: &mut Vec<u8>,
         bytes: &mut Vec<u8>,
@@ -71,7 +83,7 @@ impl Record {
             section_tags = Some(write_sections(
                 sections,
                 chunk,
-                encoding.registry,
+                &encoding.registry,
                 &encoding.biomes,
                 Some(tables),
                 encoding.shape,
@@ -96,6 +108,12 @@ impl Record {
                     bytes: sections,
                     nodes,
                 },
+                limits,
+                bytes,
+            ),
+            None if folder == Folder::Entities => crate::entity_nbt::write_entity_chunk_with_data(
+                &tag,
+                &self.entity_data(),
                 limits,
                 bytes,
             ),

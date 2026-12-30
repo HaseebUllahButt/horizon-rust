@@ -47,6 +47,7 @@ mod x86;
 pub mod closest;
 pub mod columns;
 pub mod light;
+pub mod lut256;
 pub mod nibble;
 pub mod pack;
 pub mod prefetch;

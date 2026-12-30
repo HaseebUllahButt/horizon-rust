@@ -191,7 +191,7 @@ pub struct Tile {
     pub packed: Vec<u32>,
 }
 struct Section {
-    blocks: BlockSection<'static>,
+    blocks: BlockSection,
     non_air: u16,
     updates: Vec<u16>,
     /// Its block biomes and an index a block into them; none where the shaders had no room for them.
@@ -265,7 +265,7 @@ impl Tile {
         let [low, high, start, baked] = [0, 1, 2, 3].map(|i| self.sections[at + i]);
         let broken = || stage("gpu")("not a section");
         let mut held = u64::from(low) | u64::from(high & 255) << 32;
-        let registry = data.registry;
+        let registry = &data.registry;
         let mut palette = Vec::with_capacity(held.count_ones() as usize);
         while held != 0 {
             palette.push(*(self.palette.get(held.trailing_zeros() as usize)).ok_or_else(broken)?);
@@ -532,8 +532,9 @@ where
                     .map_err(stage("heightmaps"))?,
             );
         }
-        let mut terrain = TerrainChunk::new(pos, min_y, height, data.registry, data.states.clone())
-            .map_err(stage("noise"))?;
+        let mut terrain =
+            TerrainChunk::new(pos, min_y, height, &data.registry, data.states.clone())
+                .map_err(stage("noise"))?;
         terrain.fill_with(sections, non_air, heightmaps, updates);
         terrain.set_generation_stage(PreLightChunkStage::Terrain);
         Ok(ProtoChunk {

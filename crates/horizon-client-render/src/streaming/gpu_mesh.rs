@@ -787,7 +787,12 @@ pub(super) fn mesh_later(
             };
             // Its batch's memory is free for the next one when all of them are done. Whoever hands out a
             // batch's results wakes a worker once for all of them.
-            shared.queue.lock().unwrap().push(again(job).first());
+            shared
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .push(again(job).first());
         })
     };
     // Every frame in use: the job goes back in the queue once one is free.
@@ -797,7 +802,12 @@ pub(super) fn mesh_later(
         Box::new(move || {
             let Some(shared) = back.upgrade() else { return };
             let job = Job::Mesh(x, sy, z, region, model_data, seq, settings);
-            shared.queue.lock().unwrap().push(again(job).first());
+            shared
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .push(again(job).first());
             horizon_threads::jobs::pool().notify();
         })
     };

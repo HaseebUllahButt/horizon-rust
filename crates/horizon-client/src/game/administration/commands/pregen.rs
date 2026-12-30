@@ -24,7 +24,7 @@ pub(in crate::game) struct PregenState {
 impl Drop for PregenState {
     /// Done, cancelled or left with its world.
     fn drop(&mut self) {
-        horizon_threads::keep_free_pages(false);
+        horizon_threads::delay_page_release(false);
     }
 }
 
@@ -239,7 +239,7 @@ impl Game<'_> {
             };
             state.task.tick(&mut host)
         };
-        horizon_threads::keep_free_pages(!state.task.paused() && self.streaming.on_gpu());
+        horizon_threads::delay_page_release(!state.task.paused() && self.streaming.on_gpu());
         if !done {
             self.cmds.pregen = Some(state);
         }
@@ -254,14 +254,13 @@ impl Game<'_> {
             .is_some_and(|t| t.dim == self.dim && !t.task.paused())
     }
 
-    /// Whether a task runs with nobody on the server: no player can notice a tick that waits for
-    /// a core, so the workers may take every one ([`horizon_threads::jobs::Pool::lend_core`]).
-    pub(in crate::game) fn pregenerates_unwatched(&self) -> bool {
-        self.cmds.pregen.as_ref().is_some_and(|t| !t.task.paused())
-            && self
-                .lan
-                .as_ref()
-                .is_none_or(|host| host.hub.online_or_away_count() == 0)
+    /// Whether nobody plays on the server yet, there being no player or only ones still waiting for
+    /// their first view: none can notice a tick that waits for a core, so the workers may take every
+    /// one ([`horizon_threads::jobs::Pool::lend_core`]).
+    pub(in crate::game) fn nobody_plays_yet(&self) -> bool {
+        self.lan
+            .as_ref()
+            .is_none_or(|host| host.hub.only_first_views())
     }
 
     /// The level a running task needs ticked, whoever is in it.

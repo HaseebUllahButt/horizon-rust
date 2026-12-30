@@ -128,7 +128,7 @@ pub(super) fn palettes(
 }
 
 /// A chunk root's `sections` entry written straight to bytes, as the NBT writer writes
-/// [`encode_sections`](super::encode_sections)' list: a tree of tags for it cost more than the rest
+/// [`encode_sections`](super::chunk_encode::encode_sections)' list: a tree of tags for it cost more than the rest
 /// of the record. Returns the tags in it.
 pub(super) fn write_sections(
     out: &mut Vec<u8>,
@@ -578,7 +578,7 @@ pub(super) mod tests {
              palette_cache: Option<Arc<SavedPaletteBudget>>| {
                 let encoding = Arc::new(Encoding {
                     provenance: false,
-                    registry,
+                    registry: registry.clone(),
                     biomes: Arc::clone(&biomes),
                     tables: None,
                     shape: LevelShape::OVERWORLD,

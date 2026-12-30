@@ -211,7 +211,10 @@ fn raw(records: &[(u64, Record)], spare: &Spare) -> Vec<(u64, Vec<u8>)> {
         bytes.clear();
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             record.ensure_saveable().is_ok()
-                && matches!(record.bytes_into(Limits::saved(), &mut bytes), Ok(true))
+                && matches!(
+                    record.bytes_into(Limits::chunks(), Folder::Region, &mut bytes),
+                    Ok(true)
+                )
         }));
         if written.unwrap_or(false) {
             let _ = to[i].set((*sequence, bytes));
