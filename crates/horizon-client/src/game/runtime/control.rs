@@ -951,9 +951,22 @@ impl Game<'_> {
                         let _ = self.render_command(&words[1..], reply)?;
                         Ok(Some(json!({ "queued": made(self) - before })))
                     }
-                    _ => {
-                        Err("benchmark-fixture weather|particle campfire_signal_smoke".into())
+                    Some("commands") => {
+                        let text = line.split_once("commands ").map_or("", |(_, text)| text);
+                        let commands: Vec<_> = text.split(';').map(|c| format!("/{c}")).collect();
+                        let server = self.integrated.as_ref().ok_or("no world server")?;
+                        server
+                            .call(move |g| {
+                                for command in &commands {
+                                    g.owner_console_command(command);
+                                }
+                            })
+                            .ok_or(super::integrated::NO_ANSWER)?;
+                        Ok(Some(json!({ "ok": true })))
                     }
+                    _ => Err("benchmark-fixture weather|commands|particle \
+                              campfire_signal_smoke"
+                        .into()),
                 }
             }
             "section-draws" => {

@@ -564,6 +564,7 @@ impl Tuning {
             status,
             progress: self.testing_apis,
             can_start: !self.busy(),
+            in_world: false,
             can_test_settings: !self.busy() && results.is_some(),
             can_test_apis: !self.busy() && results.is_some() && !self.other_apis().is_empty(),
             apis: results
@@ -654,7 +655,7 @@ pub(super) fn ready_at_title(resources: &Path) {
     }
 }
 
-pub(super) fn view(settings: &Settings) -> Option<Arc<BenchmarkView>> {
+pub(super) fn view(settings: &Settings, in_world: bool) -> Option<Arc<BenchmarkView>> {
     let mut tuning = TUNING.get()?.lock().unwrap();
     let current = tuning.read_current(settings);
     if current != tuning.current {
@@ -662,6 +663,17 @@ pub(super) fn view(settings: &Settings) -> Option<Arc<BenchmarkView>> {
         tuning.refresh();
     }
     tuning.shown = Arc::clone(&tuning.view);
+    if in_world {
+        tuning.shown = Arc::new(BenchmarkView {
+            status: "Leave the world to run the benchmark",
+            progress: None,
+            can_start: false,
+            in_world,
+            can_test_settings: false,
+            can_test_apis: false,
+            ..(*tuning.view).clone()
+        });
+    }
     Some(Arc::clone(&tuning.shown))
 }
 

@@ -39,6 +39,8 @@ pub struct BenchmarkView {
     /// Percent done of what `status` says is running.
     pub progress: Option<u32>,
     pub can_start: bool,
+    /// Shown in a world, where no run can start: it opens a world of its own.
+    pub in_world: bool,
     pub can_test_settings: bool,
     pub can_test_apis: bool,
     /// The graphics APIs as measured, the one in use first.
@@ -190,7 +192,17 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             },
         ]);
     }
-    let run = if view.can_start {
+    let run = if view.in_world {
+        button(
+            BenchmarkAction::Run,
+            "Run benchmark",
+            "graphics-benchmark-run",
+        )
+        .about(lang::get(
+            "Leave the world first: the benchmark runs from the title screen.",
+        ))
+        .live(false)
+    } else if view.can_start {
         button(
             BenchmarkAction::Run,
             "Run benchmark",

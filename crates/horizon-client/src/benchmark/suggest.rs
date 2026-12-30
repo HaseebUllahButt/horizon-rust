@@ -30,6 +30,8 @@ pub const RESULTS_FILE: &str = "results.json";
 /// In the benchmark world's folder once the scene's mobs and blocks are in it.
 const FIXTURES_MARK: &str = "horizon-benchmark.fixtures";
 const BASELINE_SHOT: &str = "baseline.png";
+/// The scene's commands placed in one go.
+const FIXTURE_BATCH: usize = 25;
 /// Each measured flight.
 const FLIGHT_SECONDS: f64 = 4.0;
 /// How a worker exits when the player stops it from its window.
@@ -196,26 +198,29 @@ fn place_fixtures(control: &Control, world: &Path) -> Result<(), String> {
                 -1119.0 + f64::from(col) * 2.0,
                 -485.0 + f64::from(row) * 5.0,
             );
-            lines.push(format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
+            lines.push(format!("summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
         }
     }
     for i in 0..300_usize {
         let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
         // 120 chests, and 60 each of the other block entities.
         let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
-        lines.push(format!("command setblock {x} 100 {z} minecraft:{block}"));
+        lines.push(format!("setblock {x} 100 {z} minecraft:{block}"));
     }
-    // All queued before the first reply: one at a time, each waits for the next tick.
-    let replies = lines
-        .iter()
-        .map(|line| control.send(line))
-        .collect::<Result<Vec<_>, _>>()?;
-    for (line, reply) in lines.iter().zip(replies) {
-        let text = reply
-            .recv_timeout(super::LOAD_LIMIT)
-            .map_err(|_| format!("{line}: no reply"))?;
-        Control::decode(line, &text)?;
+    // A few dozen a call: one call each waits on the server every time, and all of them
+    // at once holds the window still for as long as that takes.
+    let began = Instant::now();
+    for (index, batch) in lines.chunks(FIXTURE_BATCH).enumerate() {
+        set_step(lang::tr(
+            "Building the test scene: %s%%",
+            &[&(index * FIXTURE_BATCH * 100 / lines.len()).to_string()],
+        ));
+        control.call(&format!("benchmark-fixture commands {}", batch.join(";")))?;
     }
+    log::info!(
+        "Horizon graphics benchmark: built the test scene in {:.1} s",
+        began.elapsed().as_secs_f64()
+    );
     fs::write(mark, "placed\n").map_err(|e| e.to_string())
 }
 
@@ -435,6 +440,10 @@ pub(super) fn measure(
         if !faster {
             continue;
         }
+        set_step(lang::tr(
+            "Checking against your own settings (%s of %s)",
+            &[&(index + 1).to_string(), &changes.len().to_string()],
+        ));
         let after = sample(control, &mut steady)?;
         if let Some(gain) = gain(&last, &with, &after, NOISE) {
             suggestions.push(Suggestion {

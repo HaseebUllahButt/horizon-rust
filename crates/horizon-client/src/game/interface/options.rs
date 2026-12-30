@@ -499,10 +499,13 @@ impl Game<'_> {
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
         let cursor = self.cursor.pixel();
         self.watch_pack_folder();
-        let tuning =
-            (self.title.is_some() && self.options.benchmark.is_none() && !self.options.offscreen)
-                .then(|| super::graphics_tuning::view(&self.settings))
-                .flatten();
+        let tuning = (self.options.benchmark.is_none() && !self.options.offscreen)
+            .then(|| {
+                // A game started straight into a world has not been to the title.
+                super::graphics_tuning::ready_at_title(&self.options.resources);
+                super::graphics_tuning::view(&self.settings, self.title.is_none())
+            })
+            .flatten();
         self.ui.options.set_graphics_benchmark(tuning);
         let context = self.controller_settings_context();
         if self.ui.options.controller_open() {
