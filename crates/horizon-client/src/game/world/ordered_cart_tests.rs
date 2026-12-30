@@ -168,7 +168,7 @@ fn a_standing_mob_precedes_the_item_and_the_cart_that_can_collect_it() {
     with_turns(
         "game::ordered_cart_tests::a_standing_mob_precedes_the_item_and_the_cart_that_can_collect_it",
         |game, turns| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             for x in [2, 4, 6, 8] {
@@ -238,7 +238,7 @@ fn an_item_between_mobs_sees_the_earlier_cloud_and_its_dose() {
     with_turns(
         "game::ordered_cart_tests::an_item_between_mobs_sees_the_earlier_cloud_and_its_dose",
         |game, turns| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             for x in [2, 4, 8] {
@@ -318,7 +318,7 @@ fn a_discarded_mob_cannot_spend_the_last_cloud_dose() {
     with_turns(
         "game::ordered_cart_tests::a_discarded_mob_cannot_spend_the_last_cloud_dose",
         |game, _| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             for x in [2, 4, 8] {
@@ -366,7 +366,7 @@ fn a_resumed_mob_remembers_the_target_spawned_by_an_item_hook() {
     with_turns(
         "game::ordered_cart_tests::a_resumed_mob_remembers_the_target_spawned_by_an_item_hook",
         |game, turns| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             for x in [2, 4, 5, 8] {
@@ -438,7 +438,7 @@ fn a_later_item_callback_cannot_lose_a_completed_spill() {
 fn interrupted_spill(name: &str, later_item: bool) {
     with_turns(name, |game, _| {
         game.load_server_loot();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let rail = registry.default_state("minecraft:rail").unwrap();
         let lava = registry.default_state("minecraft:lava").unwrap();
@@ -514,7 +514,7 @@ fn a_rider_waits_for_its_later_cart_behind_a_standing_mob() {
     with_turns(
         "game::ordered_cart_tests::a_rider_waits_for_its_later_cart_behind_a_standing_mob",
         |game, turns| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             game.world.set(2, 63, 8, stone).unwrap();
@@ -569,7 +569,7 @@ fn a_cart_crossing_between_mobs_is_filed_for_the_next_tick() {
         "game::ordered_cart_tests::a_cart_crossing_between_mobs_is_filed_for_the_next_tick",
         |game, turns| {
             game.streaming.forced.insert((0, 1));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             for x in [2, 4] {
