@@ -884,8 +884,12 @@ fn mojang_downloads_only_for_an_owner() {
         if path.is_dir() {
             files.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
         } else if path.extension().is_some_and(|e| e == "rs") {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            let in_tests = name.contains("tests") || path.parent().unwrap() != src;
+            let rel = path.strip_prefix(&src).unwrap();
+            let name = rel.to_string_lossy().replace('\\', "/");
+            let in_tests = rel.components().any(|c| {
+                let s = c.as_os_str().to_string_lossy();
+                s == "tests" || s == "tests.rs" || s.ends_with("_tests.rs")
+            });
             // The code alone: test modules (this one included) come after it.
             // A Windows checkout has CRLF line ends: the searches below look for "\n".
             let mut text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
