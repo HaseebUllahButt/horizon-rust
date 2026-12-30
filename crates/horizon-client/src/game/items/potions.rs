@@ -2242,7 +2242,6 @@ impl Game<'_> {
             };
             let thrower = owner.is_some().then_some(Who::Player);
             self.projectile_landed_by(id, thrower, guest, heard);
-            let item = stack.item.to_string();
             // A potion a dispenser threw has nobody to name.
             let owner = PotionOwner {
                 player: owner.is_some(),
@@ -2254,9 +2253,6 @@ impl Game<'_> {
                     .unwrap_or(0),
             };
             self.splash(&stack, at, mob, block, age, &owner, silent, motion);
-            if item != "minecraft:experience_bottle" {
-                self.native_potion_splash(&item, [at.x, at.y, at.z]);
-            }
         }
     }
     /// `AreaEffectCloud.readAdditionalSaveData`: loaded clouds join the same
@@ -3012,8 +3008,9 @@ impl Game<'_> {
         silent: bool,
         motion: Vec3,
     ) {
-        let block = [at.x, at.y, at.z].map(|v| v.floor() as i32);
+        let pos = [at.x, at.y, at.z];
         if &*stack.item == "minecraft:experience_bottle" {
+            let block = pos.map(|v| v.floor() as i32);
             // ThrownExperienceBottle.onHit: the water-coloured splash (level
             // event 2002, its sound 1053) and 3 to 11 experience.
             self.level_event_at(2002, block, 0xFF38_5DC6u32 as i32);
@@ -3028,10 +3025,30 @@ impl Game<'_> {
                 Some((_, face)) => face.normal().map(f64::from),
                 None => [-motion.x, -motion.y, -motion.z],
             };
-            self.spawn_orbs_toward([at.x, at.y, at.z], roughly, value as u32);
-            self.native_exp_bottle([at.x, at.y, at.z], value as u32);
+            self.spawn_orbs_toward(pos, roughly, value as u32);
+            self.native_exp_bottle(pos, value as u32);
             return;
         }
+
+        let mut canceled = false;
+        self.native_potion_splash_pre(&stack.item, pos, &mut canceled);
+        if canceled {
+            return;
+        }
+        self.apply_potion_splash(stack, at, mob, hit, age, owner, silent);
+        self.native_potion_splash(&stack.item, pos);
+    }
+
+    fn apply_potion_splash(
+        &mut self,
+        stack: &ItemStack,
+        at: Vec3,
+        mob: Option<Vec3>,
+        hit: Option<([i32; 3], Direction)>,
+        age: u32,
+        owner: &PotionOwner,
+        silent: bool,
+    ) {
         // Projectile.onHit calls onHitBlock first, then the potion's
         // affectEntitiesAround; both read the stack's `potion_contents`.
         if let Some((cell, face)) = hit {
@@ -3057,6 +3074,7 @@ impl Game<'_> {
         // `PotionContents.getColor`: an explicit `custom_color` wins over the
         // amplifier-weighted mix of the potion's and the stack's custom effects.
         let color = brewing::contents_color(stack);
+        let block = [at.x, at.y, at.z].map(|v| v.floor() as i32);
         self.level_event_at(if instant { 2007 } else { 2002 }, block, color as i32);
         if !silent {
             self.level_event_at(if instant { 1054 } else { 1053 }, block, 0);
@@ -5000,6 +5018,9 @@ mod xp_bottle_tests {
 #[cfg(test)]
 #[path = "potions/mob_instant_splash_tests.rs"]
 mod mob_instant_splash_tests;
+#[cfg(test)]
+#[path = "potions/splash_pre_tests.rs"]
+mod splash_pre_tests;
 #[cfg(test)]
 #[path = "potions/potion_contents_tests.rs"]
 mod potion_contents_tests;
