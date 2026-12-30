@@ -10,6 +10,21 @@ horizon_client::game::text_displays::angle  kind=fn  #31633
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
 horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298
+# The local hand queues and tick picks now live in HandInput and Crosshair.
+horizon_client::game::Game<'_>::attack_clicks  kind=field  #28905
+horizon_client::game::Game<'_>::clicks  kind=field  #28905
+horizon_client::game::Game<'_>::client_targeting  kind=field  #28905
+horizon_client::game::Game<'_>::entity_reach_override  kind=field  #28905
+horizon_client::game::Game<'_>::tick_hit  kind=field  #28905
+horizon_client::game::Game<'_>::tick_mob  kind=field  #28905
+horizon_client::game::Game<'_>::use_clicks  kind=field  #28905
+horizon_client::game::hand::ATTACK_CLICKS  kind=const  #28905
+horizon_client::game::hand::USE_CLICKS  kind=const  #28905
+horizon_client::game::Game<'_>::physical_hotbar_stamps  kind=field  #28905
+horizon_client::game::Game<'_>::physical_hotbar_presses  kind=field  #28905
+horizon_client::game::Game<'_>::hotbar_seq  kind=field  #28905
+horizon_client::game::Game<'_>::hotbar_presses  kind=field  #28905
+horizon_client::game::Game<'_>::mod_hotbar_click  kind=field  #28905
 # Moved to horizon_hooks::pack_browser::Hit; re-exported at horizon_client_render::pack_browser::Hit (#27811).
 horizon_client_render::pack_browser::Hit  kind=struct  #27811
 # Every text field reads Ctrl+A by the layout's letter now, so chat needs no path of its own.
@@ -26,6 +41,16 @@ horizon_client::game::native_book_scope::MenuSnapshot::block  #22884
 horizon_client_render::audio::ModAudioChunk  #18600
 horizon_client_render::audio::ModAudioSource  #18600
 horizon_client::game::permission_service::PermissionService::query  #17822
+# Crafted maps now carry a reservation until the hand-out commits.
+horizon_client::game::cartography::LevelMaps::made  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::next_id  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::pool  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::states  kind=field  #30296
+horizon_client::game::maps::Game<'_>::loaded_last_id  kind=method  #30296
+horizon_client::game::maps::Game<'_>::peek_map_id  kind=method  #30296
+horizon_client::game::maps::Maps::lent_base  kind=field  #30296
+horizon_client::game::trading::GameMaps<'_>::next_id  kind=field  #30296
+horizon_client::game::trading::GameMaps<'_>::pool  kind=field  #30296
 # Searches the maps of any roll now, held ones too (`search_loot_maps`).
 horizon_client::game::maps::Game<'_>::resolve_pending_map  #27684
 # Maps and compasses use `add_or_drop`, which throws what doesn't fit along the view.
@@ -151,6 +176,18 @@ horizon_client::game::replay::Replay::identity  kind=field  #19246
 horizon_client::game::studio::archive_unchanged  kind=fn  #19246
 horizon_client::game::studio::note_written  kind=fn  #19246
 horizon_client_render::gfx::Renderer::pack_atlas  #20466
+# The terrain encoding now carries solid, far, water and look formats together.
+horizon_client_render::gfx::Renderer::far_narrow_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::narrow_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::packed_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::ray_looks  kind=field  #28822
+horizon_client_render::gfx::Renderer::terrain_looks  kind=field  #28822
+horizon_client_render::gfx::Renderer::water_records  kind=field  #28822
+horizon_client_render::gfx::Renderer::follow_far_narrow_layout  kind=method  #28822
+horizon_client_render::gfx::Renderer::follow_narrow_layout  kind=method  #28822
+horizon_client_render::gfx::Renderer::follow_water_records  kind=method  #28822
+# The encoded copy and its submission travel separately until the queue accepts the frame.
+horizon_client_render::gfx::frame_export::Copy  kind=struct  #28822
 horizon_client_render::gfx::Renderer::pack_material_atlases  #20466
 horizon_client::game::creatures::mob_group::Group<M>::deferred  kind=field  #18420
 horizon_client::game::creatures::mob_islands::Foreign<'_>::defers  kind=field  #18420
@@ -475,6 +512,12 @@ horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::dispenser::LAUNCH  #22313
 horizon_client::game::dispenser::optional_event  #22313
 horizon_client::game::dispenser::set_success  #22313
+# Dispense lists own fallbacks, placement and transformation. Sound sampling uses FloatProvider.
+horizon_client::game::dispenser::Game<'_>::dispense_default_in_level  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_default_method  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_honeycomb  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_shulker_box  kind=method  #27679
+horizon_client::game::dispenser::trapezoid_float  kind=fn  #27679
 horizon_client::game::perspective::Game<'_>::snap_player_model_pitch  kind=method  #23289
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371
 horizon_client_render::audio::Muffle  #21122
@@ -1155,3 +1198,5 @@ horizon_client::game::options::recommendation::Probe::start  #29850
 horizon_client::game::options::recommendation::Probe::started  #29850
 horizon_client::game::options::recommendation::suggest  #29850
 horizon_client_render::graphics_ui::PresetSuggestion  #29850
+# Prepared instances are written directly to the upload buffer, without a CPU mirror.
+horizon_client_render::gfx::Renderer::prepared_uploaded  kind=field  #28779
