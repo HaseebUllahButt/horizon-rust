@@ -1659,11 +1659,9 @@ impl Game<'_> {
         w.ominous_spawners
             .append(&mut part.ominous_spawners.into_iter().collect());
         w.tnts.extend(part.tnts);
-        w.hoppers = part.hoppers;
+        w.block_activity = part.block_activity;
         w.jukebox_sounds = part.jukebox_sounds;
-        w.lid_openers = part.lid_openers;
         w.knot_ids = part.knot_ids;
-        w.lectern_pulses = part.lectern_pulses;
         animations::install(&mut w.be_anims, &mut part.anims);
         // The ids of the region's entities: what is remembered of each goes with them.
         let mut ids: Vec<u32> = w.mobs.iter().map(|m| m.id).collect();
@@ -1924,11 +1922,9 @@ impl Game<'_> {
         self.rockets.append(&mut w.rockets);
         self.ominous_spawners.append(&mut w.ominous_spawners);
         self.tnts.append(&mut w.tnts);
-        self.hoppers.extend(w.hoppers.drain());
+        self.block_activity.absorb(&mut w.block_activity);
         self.jukebox_sounds.extend(w.jukebox_sounds.drain());
-        self.lid_openers.extend(w.lid_openers.drain());
         self.knot_ids.extend(w.knot_ids.drain());
-        self.lectern_pulses.append(&mut w.lectern_pulses);
         animations::absorb(&mut self.be_anims, &mut w.be_anims);
         self.persist.uuids.append(&mut w.persist.uuids);
         (self.persist.stored_items).absorb(&mut w.persist.stored_items);
@@ -4633,11 +4629,9 @@ pub(super) struct RegionPart {
     pub(super) rockets: Vec<super::fireworks::Rocket>,
     pub(super) ominous_spawners: Vec<super::ominous_item_spawner::OminousItemSpawner>,
     pub(super) tnts: Vec<super::tnt::PrimedTnt>,
-    pub(super) hoppers: FxHashMap<(i32, i32, i32), super::machines::HopperState>,
+    pub(super) block_activity: super::BlockActivity,
     pub(super) jukebox_sounds: HashMap<(i32, i32, i32), super::jukebox::PlayingSong>,
-    pub(super) lid_openers: HashMap<(i32, i32, i32), i32>,
     pub(super) knot_ids: HashMap<[i32; 3], u32>,
-    pub(super) lectern_pulses: Vec<((i32, i32, i32), i32)>,
     pub(super) anims: horizon_client::block_entity_anim::BlockEntityAnims,
 }
 
@@ -4768,24 +4762,29 @@ impl Game<'_> {
             let mut ominous_spawners =
                 split_resident(&mut self.ominous_spawners, regions, |o| a3(&o.position));
             let mut tnts = split_list(&mut self.tnts, regions, |t| v3(&t.position));
-            let mut hoppers = fx_split(&mut self.hoppers, regions, |p| block_chunk(*p));
+            let mut hoppers = fx_split(&mut self.block_activity.hoppers, regions, |p| {
+                block_chunk(*p)
+            });
             let mut jukebox_sounds =
                 split_map(&mut self.jukebox_sounds, regions, |p| block_chunk(*p));
-            let mut lid_openers = split_map(&mut self.lid_openers, regions, |p| block_chunk(*p));
+            let mut lid_openers = split_map(&mut self.block_activity.lid_openers, regions, |p| {
+                block_chunk(*p)
+            });
             let mut knot_ids = split_map(&mut self.knot_ids, regions, array_chunk);
             let mut scanned =
                 self.creaking
                     .split_scanned(n, |key| regions.of_chunk(key), scope_ref);
             let mut lectern_pulses: Vec<Vec<((i32, i32, i32), i32)>> =
                 (0..n).map(|_| Vec::new()).collect();
-            self.lectern_pulses
-                .retain(|&(p, t)| match regions.of_chunk(block_chunk(p)) {
+            self.block_activity.lectern_pulses.retain(|&(p, t)| {
+                match regions.of_chunk(block_chunk(p)) {
                     Some(r) => {
                         lectern_pulses[r].push((p, t));
                         false
                     }
                     None => true,
-                });
+                }
+            });
             let mut animations = animations::split(&mut self.be_anims, regions);
             let (worlds, ticks, sections) = match (worlds.join(), ticks.join(), sections.join()) {
                 (Ok(w), Ok(t), Ok(s)) => (w, t, s),
@@ -4824,11 +4823,13 @@ impl Game<'_> {
                     rockets: std::mem::take(&mut rockets[r]),
                     ominous_spawners: std::mem::take(&mut ominous_spawners[r]),
                     tnts: std::mem::take(&mut tnts[r]),
-                    hoppers: std::mem::take(&mut hoppers[r]),
+                    block_activity: super::BlockActivity {
+                        hoppers: std::mem::take(&mut hoppers[r]),
+                        lid_openers: std::mem::take(&mut lid_openers[r]),
+                        lectern_pulses: std::mem::take(&mut lectern_pulses[r]),
+                    },
                     jukebox_sounds: std::mem::take(&mut jukebox_sounds[r]),
-                    lid_openers: std::mem::take(&mut lid_openers[r]),
                     knot_ids: std::mem::take(&mut knot_ids[r]),
-                    lectern_pulses: std::mem::take(&mut lectern_pulses[r]),
                     scanned: std::mem::take(&mut scanned[r]),
                     anims: animations(r),
                 });
@@ -8526,7 +8527,7 @@ pub(super) mod tests {
                     a.open_block_menu(12, chest_pos.into()),
                     crate::game::lan_actions::MenuOpen::Opened
                 );
-                assert_eq!(a.lid_openers.get(&(5, 64, 5)), Some(&1));
+                assert_eq!(a.block_activity.lid_openers.get(&(5, 64, 5)), Some(&1));
 
                 // Cross-region teleport guest 12 into region `b`.
                 a.teleport_player_task(
@@ -8541,7 +8542,7 @@ pub(super) mod tests {
 
                 // Source region `a` cleaned up boat rider and chest opener count.
                 assert_eq!(a.boat_passengers(boat_id), 0);
-                assert_eq!(a.lid_openers.get(&(5, 64, 5)), None);
+                assert_eq!(a.block_activity.lid_openers.get(&(5, 64, 5)), None);
 
                 // Destination region `b` adopts guest 12 with no vehicle, hook, or menu.
                 b.run_region_tasks();
@@ -9938,7 +9939,7 @@ pub(super) mod tests {
 
                 // Live region state advanced beyond the stale saved NBT.
                 born.game.world.inhabited.insert(key, 500);
-                born.game.hoppers.insert(
+                born.game.block_activity.hoppers.insert(
                     hopper_pos,
                     crate::game::machines::HopperState::with_cooldown(7),
                 );
@@ -9978,7 +9979,10 @@ pub(super) mod tests {
                     "live InhabitedTime must not be overwritten by stale saved NBT"
                 );
                 assert_eq!(
-                    a.hoppers.get(&hopper_pos).map(|h| h.cooldown),
+                    a.block_activity
+                        .hoppers
+                        .get(&hopper_pos)
+                        .map(|h| h.cooldown),
                     Some(7),
                     "live hopper cooldown must not be overwritten by stale saved NBT"
                 );

@@ -103,7 +103,7 @@ impl Game<'_> {
     pub(super) fn hopper_cooldown(&self, pos: Pos) -> i32 {
         // Kept, and saved, at the stored position: `pos` may name any alias.
         let pos = self.world.block_entities.stored(pos);
-        self.hoppers.get(&pos).map_or_else(
+        self.block_activity.hoppers.get(&pos).map_or_else(
             || {
                 self.world
                     .chunks
@@ -1180,11 +1180,13 @@ impl Game<'_> {
         if success && was_empty && view.kind == Kind::Hopper {
             let dest = view.parts[0].0;
             let from_ticked = from_hopper.and_then(|p| {
-                self.hoppers
+                self.block_activity
+                    .hoppers
                     .get(&self.world.block_entities.stored(p))
                     .map(|h| h.ticked)
             });
             let state = self
+                .block_activity
                 .hoppers
                 .entry(self.world.block_entities.stored(dest))
                 .or_default();
@@ -1357,6 +1359,7 @@ impl Game<'_> {
         // (`HopperBlockEntity.tickedGameTime`), idle ones too: a hopper that
         // receives an item reads it for its cooldown (8, or 7 once it ticked).
         let state = self
+            .block_activity
             .hoppers
             .entry(self.world.block_entities.stored(pos))
             .or_default();
@@ -1372,7 +1375,9 @@ impl Game<'_> {
         if horizon_client::block_entity_types::factory_block(&self.res.facts().get(state).name)
             != "minecraft:hopper"
         {
-            self.hoppers.remove(&self.world.block_entities.stored(pos));
+            self.block_activity
+                .hoppers
+                .remove(&self.world.block_entities.stored(pos));
             return;
         }
         self.hopper_try_move_items_with_state(pos, state);
@@ -1389,8 +1394,7 @@ impl Game<'_> {
     /// `prepare_hopper_transfer` subscriber, or has a hopper beside or above it;
     /// a hopper placed there later wakes it (`BlockEntities::wake_neighbours`).
     fn sleep_idle_hopper(&mut self, pos: Pos, state: BlockStateId) {
-        if self
-            .hoppers
+        if self.block_activity.hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
             // `prepare_hopper_transfer` runs for every attempt of an enabled
@@ -1479,7 +1483,7 @@ impl Game<'_> {
     /// Drops the cooldowns of hoppers whose block entity is gone.
     pub(super) fn forget_gone_hoppers(&mut self) {
         let entities = &self.world.block_entities;
-        self.hoppers.retain(|p, _| {
+        self.block_activity.hoppers.retain(|p, _| {
             matches!(entities.get(p), Some(BlockEntity::Chest(items)) if items.len() == HOPPER_SLOTS)
         });
     }
@@ -1495,6 +1499,7 @@ impl Game<'_> {
             return;
         };
         if self
+            .block_activity
             .hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
@@ -1513,7 +1518,8 @@ impl Game<'_> {
             changed |= self.hopper_suck(pos, &view);
         }
         if changed {
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .entry(self.world.block_entities.stored(pos))
                 .or_default()
                 .cooldown = 8;
@@ -1600,6 +1606,7 @@ impl Game<'_> {
     /// item entity was taken whole.
     fn hopper_take_item(&mut self, pos: Pos, i: usize) -> bool {
         if self
+            .block_activity
             .hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
@@ -1644,7 +1651,8 @@ impl Game<'_> {
             }
         }
         if changed {
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .entry(self.world.block_entities.stored(pos))
                 .or_default()
                 .cooldown = 8;
@@ -2747,7 +2755,7 @@ mod brewing_fuel_transfer_tests {
                     );
                     assert_eq!(containers.get(&target, 0).unwrap().count, 1);
                     assert!(containers.is_empty(&containers.view(pos, false).unwrap()));
-                    assert_eq!(game.hoppers[&pos].cooldown, 8);
+                    assert_eq!(game.block_activity.hoppers[&pos].cooldown, 8);
                 }
             })
         });
@@ -2791,7 +2799,7 @@ mod brewing_fuel_transfer_tests {
                 .unwrap();
             game.world.set(x, y, z, hopper).unwrap();
             game.world.set(x, y + 1, z, stone).unwrap();
-            game.hoppers.insert(
+            game.block_activity.hoppers.insert(
                 game.world.block_entities.stored((x, y, z)),
                 super::HopperState::default(),
             );
@@ -2827,7 +2835,7 @@ mod brewing_fuel_transfer_tests {
             .default_state("minecraft:hopper")
             .unwrap();
         game.world.set(pos.0, pos.1, pos.2, hopper).unwrap();
-        game.hoppers.insert(
+        game.block_activity.hoppers.insert(
             game.world.block_entities.stored(pos),
             HopperState::default(),
         );
@@ -2860,7 +2868,7 @@ mod brewing_fuel_transfer_tests {
             assert_eq!(game.hopper_cooldown(alias), 8);
             game.tick_hopper(alias);
             assert_eq!(game.hopper_cooldown(pos), 7);
-            assert_eq!(game.hoppers.len(), 1);
+            assert_eq!(game.block_activity.hoppers.len(), 1);
         });
     }
 
@@ -2874,9 +2882,9 @@ mod brewing_fuel_transfer_tests {
             let pos = hopper_under_a_resting_item(game, 1);
             game.hoppers_catch_items(&FxHashMap::from_iter([(2, None)]));
             assert!(game.dropped.is_empty(), "the resting item was not taken");
-            assert_eq!(game.hoppers[&pos].cooldown, 8);
+            assert_eq!(game.block_activity.hoppers[&pos].cooldown, 8);
             game.tick_hopper(pos);
-            assert_eq!(game.hoppers[&pos].cooldown, 7);
+            assert_eq!(game.block_activity.hoppers[&pos].cooldown, 7);
             let containers = game.containers();
             let view = containers.view(pos, false).unwrap();
             assert_eq!(containers.get(&view, 0).unwrap().count, 3);
@@ -2893,20 +2901,20 @@ mod brewing_fuel_transfer_tests {
         for ticks in [1, 2] {
             with_game(|game| {
                 let pos = hopper_under_a_resting_item(game, ticks);
-                let cooldown = game.hoppers[&pos].cooldown;
+                let cooldown = game.block_activity.hoppers[&pos].cooldown;
                 game.hoppers_catch_items(&FxHashMap::default());
                 assert_eq!(
                     game.dropped.len(),
                     1,
                     "an item {ticks} ticks old that did not tick was taken"
                 );
-                assert_eq!(game.hoppers[&pos].cooldown, cooldown);
+                assert_eq!(game.block_activity.hoppers[&pos].cooldown, cooldown);
                 game.tick_hopper(pos);
                 assert!(
                     game.dropped.is_empty(),
                     "the hopper's own tick did not take it"
                 );
-                assert_eq!(game.hoppers[&pos].cooldown, 8);
+                assert_eq!(game.block_activity.hoppers[&pos].cooldown, 8);
             });
         }
     }
@@ -3107,7 +3115,7 @@ mod brewing_fuel_transfer_tests {
             for ((x, y, z), state) in [(west, west_state), (east, enabled)] {
                 game.world.set(x, y, z, state).unwrap();
                 game.world.set(x, y + 1, z, stone).unwrap();
-                game.hoppers.insert(
+                game.block_activity.hoppers.insert(
                     game.world.block_entities.stored((x, y, z)),
                     HopperState::default(),
                 );
@@ -3178,7 +3186,7 @@ mod brewing_fuel_transfer_tests {
             }
             game.container_changed(above);
             assert!(!game.world.block_entities.is_asleep(&pos));
-            game.hoppers.get_mut(&pos).unwrap().cooldown = 0;
+            game.block_activity.hoppers.get_mut(&pos).unwrap().cooldown = 0;
             game.hopper_try_move_items(pos);
             let containers = game.containers();
             let view = containers.view(pos, false).unwrap();

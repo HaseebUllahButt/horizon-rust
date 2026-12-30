@@ -1476,9 +1476,9 @@ mod tests {
             );
             // A handle starts here, without an earlier use's `open_menu`.
             assert_eq!(game.open_block_menu(12, pos), super::MenuOpen::Opened);
-            assert_eq!(game.lid_openers.get(&pos), Some(&1));
+            assert_eq!(game.block_activity.lid_openers.get(&pos), Some(&1));
             game.guest_close_all(12);
-            assert!(!game.lid_openers.contains_key(&pos));
+            assert!(!game.block_activity.lid_openers.contains_key(&pos));
             // A block use starts once, when the hand-off installs the menu.
             assert!(
                 game.as_guest(12, |game| game
@@ -1486,9 +1486,9 @@ mod tests {
                     .is_some()
             );
             assert!(game.lan.as_ref().unwrap().hub.guests[0].menu.is_some());
-            assert_eq!(game.lid_openers.get(&pos), Some(&1));
+            assert_eq!(game.block_activity.lid_openers.get(&pos), Some(&1));
             game.guest_close_all(12);
-            assert!(!game.lid_openers.contains_key(&pos));
+            assert!(!game.block_activity.lid_openers.contains_key(&pos));
             {
                 let value = 3;
                 game.lan
@@ -1499,9 +1499,9 @@ mod tests {
                     .update(0, |guest| guest.game_mode = value);
             }
             assert_eq!(game.open_block_menu(12, pos), super::MenuOpen::Opened);
-            assert!(!game.lid_openers.contains_key(&pos));
+            assert!(!game.block_activity.lid_openers.contains_key(&pos));
             game.guest_close_all(12);
-            assert!(!game.lid_openers.contains_key(&pos));
+            assert!(!game.block_activity.lid_openers.contains_key(&pos));
             // The incoming double-count bug kept a shulker open after its last close.
             {
                 let value = 0;
@@ -3371,7 +3371,7 @@ mod guest_close_listener_tests {
         let clock = game.world.game_time;
         let mut missing = Vec::new();
         let window = open(&mut game, 1, 1);
-        assert_eq!(game.lid_openers.get(&(6, 100, 4)), Some(&1));
+        assert_eq!(game.block_activity.lid_openers.get(&(6, 100, 4)), Some(&1));
         assert_eq!(selected(&game).unwrap().event, "minecraft:container_open");
         reset_listener(&mut game);
         close(&mut game, 1, window + 20);
@@ -3388,7 +3388,7 @@ mod guest_close_listener_tests {
                 .window,
             window
         );
-        assert_eq!(game.lid_openers.get(&(6, 100, 4)), Some(&1));
+        assert_eq!(game.block_activity.lid_openers.get(&(6, 100, 4)), Some(&1));
         assert!(selected(&game).is_none());
         close(&mut game, 1, window);
         assert!(
@@ -3401,7 +3401,7 @@ mod guest_close_listener_tests {
                 .menu
                 .is_none()
         );
-        assert!(!game.lid_openers.contains_key(&(6, 100, 4)));
+        assert!(!game.block_activity.lid_openers.contains_key(&(6, 100, 4)));
         match selected(&game) {
             Some(info) => {
                 assert_eq!(info.event, "minecraft:container_close");
@@ -3414,7 +3414,7 @@ mod guest_close_listener_tests {
         assert_eq!(selected(&game).unwrap().event, "minecraft:container_open");
         reset_listener(&mut game);
         let last = open(&mut game, 2, 1);
-        assert_eq!(game.lid_openers.get(&(6, 100, 4)), Some(&2));
+        assert_eq!(game.block_activity.lid_openers.get(&(6, 100, 4)), Some(&2));
         assert!(selected(&game).is_none());
         close(&mut game, 1, first);
         assert!(
@@ -3427,10 +3427,10 @@ mod guest_close_listener_tests {
                 .menu
                 .is_some()
         );
-        assert_eq!(game.lid_openers.get(&(6, 100, 4)), Some(&1));
+        assert_eq!(game.block_activity.lid_openers.get(&(6, 100, 4)), Some(&1));
         assert!(selected(&game).is_none());
         close(&mut game, 2, last);
-        assert!(!game.lid_openers.contains_key(&(6, 100, 4)));
+        assert!(!game.block_activity.lid_openers.contains_key(&(6, 100, 4)));
         match selected(&game) {
             Some(info) => {
                 assert_eq!(info.event, "minecraft:container_close");
@@ -3440,7 +3440,7 @@ mod guest_close_listener_tests {
         }
         reset_listener(&mut game);
         let spectator = open(&mut game, 3, 1);
-        assert!(!game.lid_openers.contains_key(&(6, 100, 4)));
+        assert!(!game.block_activity.lid_openers.contains_key(&(6, 100, 4)));
         assert!(selected(&game).is_none());
         close(&mut game, 3, spectator);
         assert!(

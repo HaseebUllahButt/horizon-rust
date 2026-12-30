@@ -438,6 +438,24 @@ struct LevelViewSnapshots<'a> {
     golem_chests: &'a [(i32, i32, i32)],
 }
 
+/// Block-entity work that follows both a parked level and a worker's chunks.
+#[derive(Default)]
+struct BlockActivity {
+    hoppers: FxHashMap<(i32, i32, i32), machines::HopperState>,
+    /// `ContainerOpenersCounter`, including both the host and guests.
+    lid_openers: HashMap<(i32, i32, i32), i32>,
+    /// Lecterns whose page-turn pulse is running (ticks left).
+    lectern_pulses: Vec<((i32, i32, i32), i32)>,
+}
+
+impl BlockActivity {
+    fn absorb(&mut self, region: &mut Self) {
+        self.hoppers.extend(region.hoppers.drain());
+        self.lid_openers.extend(region.lid_openers.drain());
+        self.lectern_pulses.append(&mut region.lectern_pulses);
+    }
+}
+
 struct GameLevel<'w> {
     provenance_mint: Option<provenance_mint::MintHost<'w>>,
     cake_probe: bool,
@@ -1762,8 +1780,6 @@ struct Game<'a> {
     book: Option<books::BookScreen>,
     /// The last click on the book screen, for double clicks.
     book_last_click: Option<std::time::Instant>,
-    /// Lecterns whose page-turn pulse is running (ticks left).
-    lectern_pulses: Vec<((i32, i32, i32), i32)>,
     /// LevelLoadingScreen.smoothedProgress while the player is not placed yet.
     loading_progress: f32,
     /// `CreateWorldScreen.openCreateWorldScreen`'s data read, on a worker,
@@ -2240,7 +2256,7 @@ struct Game<'a> {
     arrow_model: Option<horizon_client::mobs::Part>,
     bee_stinger_model: Option<horizon_client::mobs::Part>,
     tnts: horizon_client::join_seq::JoinList<tnt::PrimedTnt>,
-    hoppers: FxHashMap<(i32, i32, i32), machines::HopperState>,
+    block_activity: BlockActivity,
     /// The open `host.transaction`s, innermost last (`transactions.rs`).
     transactions: transactions::OpenTransactions,
     /// Backing blocks whose contents notice is on the call stack, innermost last.
@@ -2593,9 +2609,6 @@ struct Game<'a> {
     /// `LivingEntity.lastKineticHitFeedbackTime` of the entities that felt a
     /// spear's hit (`spear::OWN` is this window's player), in game time.
     kinetic_feedback: HashMap<i32, i64>,
-    /// `ContainerOpenersCounter`: how many players (the host and the guests)
-    /// have each chest open.
-    lid_openers: HashMap<(i32, i32, i32), i32>,
     lan_acting: Option<u32>,
     /// A mod asked for the command trees again (`native_refresh_commands`):
     /// the next server tick asks every mod for its commands and resends them.
@@ -3784,7 +3797,7 @@ impl Game<'_> {
             command_block_transition: None,
             positions: piston_carry_state::PositionState {
                 gateways: &mut self.be_anims.gateway_servers,
-                hoppers: &mut self.hoppers,
+                hoppers: &mut self.block_activity.hoppers,
             },
             border: self.border.geometry(),
             redstone_experiments: self
@@ -3874,7 +3887,7 @@ impl Game<'_> {
             tickets: self.tickets.levels(),
             command_harness_scheduled_tick_range: self.command_harness_scheduled_tick_range,
             random_tick_sections: &mut self.random_tick_sections,
-            lid_openers: &mut self.lid_openers,
+            lid_openers: &mut self.block_activity.lid_openers,
             open_containers: snapshots.open_containers,
             golem_chests: snapshots.golem_chests,
             client_side: self.remote.is_some(),
@@ -12986,7 +12999,6 @@ impl<'a> Game<'a> {
             sign_edit: None,
             book: None,
             book_last_click: None,
-            lectern_pulses: Vec::new(),
             loading_progress: 0.0,
             creation_job: None,
             loading_progress_at: None,
@@ -13227,7 +13239,7 @@ impl<'a> Game<'a> {
             arrow_model: prepared.arrow_model,
             bee_stinger_model: prepared.bee_stinger_model,
             tnts: Default::default(),
-            hoppers: Default::default(),
+            block_activity: Default::default(),
             transactions: Default::default(),
             block_entity_tick_key: None,
             block_entity_tick_items: None,
@@ -13404,7 +13416,6 @@ impl<'a> Game<'a> {
             player_stabs: Vec::new(),
             known_movement: Vec3::ZERO,
             kinetic_feedback: HashMap::new(),
-            lid_openers: HashMap::new(),
             lan_acting: None,
             acting_abilities: None,
             native_commands: Default::default(),

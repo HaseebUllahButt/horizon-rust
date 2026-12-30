@@ -1347,11 +1347,13 @@ impl Game<'_> {
         let cooldown_changed = if name == "minecraft:hopper" {
             let state = super::super::machines::HopperState::load(&tag);
             let changed = self
+                .block_activity
                 .hoppers
                 .get(&self.world.block_entities.stored(key))
                 .map_or(-1, |s| s.cooldown)
                 != state.cooldown;
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .insert(self.world.block_entities.stored(key), state);
             changed
         } else {
@@ -1781,7 +1783,7 @@ impl Game<'_> {
                     let before = self.world.block(p[0], p[1], p[2]);
                     let was_auto = self.command_block_auto(key);
                     if self.data_block_name(*p) == "minecraft:hopper" {
-                        self.hoppers.insert(
+                        self.block_activity.hoppers.insert(
                             self.world.block_entities.stored(key),
                             super::super::machines::HopperState::load(&tag),
                         );

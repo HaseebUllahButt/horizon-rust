@@ -173,7 +173,7 @@ impl Game<'_> {
                     ticks: &$level.block_ticks,
                     save: &$level.save,
                     memory: &$level.persist,
-                    openers: &$level.lid_openers,
+                    openers: &$level.block_activity.lid_openers,
                 }
             };
         }
@@ -246,7 +246,7 @@ impl Game<'_> {
                 Write {
                     world: &mut $level.world,
                     ticks: &mut $level.block_ticks,
-                    hoppers: &mut $level.hoppers,
+                    hoppers: &mut $level.block_activity.hoppers,
                     memory: &mut $level.persist,
                     mobs: &mut $level.mobs,
                     items: &mut $level.dropped,

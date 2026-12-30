@@ -6502,7 +6502,10 @@ pub(super) mod fake_action_tests {
                 game.ender_items[0], diamonds,
                 "the server's own ender items changed"
             );
-            assert!(!game.lid_openers.contains_key(&key), "its lid stayed open");
+            assert!(
+                !game.block_activity.lid_openers.contains_key(&key),
+                "its lid stayed open"
+            );
         });
     }
 

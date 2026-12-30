@@ -19,8 +19,8 @@ use super::commands::Target;
 use super::entity_residency::{define_resident_access, resident_owners};
 use super::{
     Dim, ExperienceOrb, FallingBlock, Game, ItemEntity, Mob, boats, commands,
-    creaking::CreakingState, dragon, fireworks, lightning, machines, minecarts,
-    ominous_item_spawner, persist, raids::Raiding, sculk::SculkState, tnt, trident,
+    creaking::CreakingState, dragon, fireworks, lightning, minecarts, ominous_item_spawner,
+    persist, raids::Raiding, sculk::SculkState, tnt, trident,
 };
 use horizon_client::join_seq::{
     Joined,
@@ -210,7 +210,7 @@ pub(super) struct Parked {
     /// their joins (`ordered_tick::TickRestarts`).
     tick_restarts: super::ordered_tick::TickRestarts,
     general: super::general::GeneralStore,
-    hoppers: horizon_client::fast_hash::FxHashMap<(i32, i32, i32), machines::HopperState>,
+    block_activity: super::BlockActivity,
     pub(super) mobs: horizon_client::join_seq::JoinList<Mob>,
     /// The entity ids of the level's fence knots (`knot_ids`).
     knot_ids: HashMap<[i32; 3], u32>,
@@ -220,8 +220,6 @@ pub(super) struct Parked {
     orbs: horizon_client::join_seq::JoinList<ExperienceOrb>,
     orb_grid: crate::game::item_entities::OrbGrid,
     persist: persist::EntityMemory,
-    lectern_pulses: Vec<((i32, i32, i32), i32)>,
-    lid_openers: HashMap<(i32, i32, i32), i32>,
     outbox: super::LevelOutbox,
     /// The hub's tracked entities of this level (`LanHost::states`), as its last tick described
     /// them: what its players' moves are checked against before this tick describes them again.
@@ -1126,7 +1124,7 @@ impl Game<'_> {
             tnts: Default::default(),
             tick_restarts: Default::default(),
             general: Default::default(),
-            hoppers: Default::default(),
+            block_activity: Default::default(),
             mobs: Default::default(),
             knot_ids: HashMap::new(),
             knots: Default::default(),
@@ -1135,8 +1133,6 @@ impl Game<'_> {
             orbs: Default::default(),
             orb_grid: Default::default(),
             persist: Default::default(),
-            lectern_pulses: Vec::new(),
-            lid_openers: HashMap::new(),
             outbox: Default::default(),
             lan_states: Default::default(),
             mob_players: Default::default(),
@@ -1415,7 +1411,7 @@ impl Game<'_> {
         swap(&mut self.ominous_spawners, &mut p.ominous_spawners);
         swap(&mut self.tnts, &mut p.tnts);
         swap(&mut self.ordered.restarts, &mut p.tick_restarts);
-        swap(&mut self.hoppers, &mut p.hoppers);
+        swap(&mut self.block_activity, &mut p.block_activity);
         swap(&mut self.mobs, &mut p.mobs);
         swap(&mut self.knot_ids, &mut p.knot_ids);
         swap(&mut self.resident_entities.knots, &mut p.knots);
@@ -1425,8 +1421,6 @@ impl Game<'_> {
         swap(&mut self.orbs, &mut p.orbs);
         swap(&mut self.orb_grid, &mut p.orb_grid);
         swap(&mut self.persist, &mut p.persist);
-        swap(&mut self.lectern_pulses, &mut p.lectern_pulses);
-        swap(&mut self.lid_openers, &mut p.lid_openers);
         swap(&mut self.level_outbox, &mut p.outbox);
         let (a, b) = (&mut self.be_anims, &mut p.anims);
         swap(&mut a.chests, &mut b.chests);

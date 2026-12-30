@@ -467,7 +467,7 @@ impl Game<'_> {
                     // the hopper's transfer cooldown and the comparator's output signal.
                     if let horizon_core::nbt::Tag::Compound(c) = &mut tag {
                         if name == "minecraft:hopper"
-                            && let Some(state) = self.hoppers.get(pos)
+                            && let Some(state) = self.block_activity.hoppers.get(pos)
                         {
                             c.insert(
                                 "TransferCooldown".into(),
