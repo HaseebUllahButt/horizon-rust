@@ -1518,8 +1518,16 @@ impl Game<'_> {
         lap(Phase::Mobs);
         horizon_client::spans::time("tick_spawners", || self.tick_spawners());
         lap(Phase::Spawning);
-        let ticked =
-            horizon_client::spans::time("tick_creature_entities", || self.tick_creature_entities());
+        let ticked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            horizon_client::spans::time("tick_creature_entities", || self.tick_creature_entities())
+        }));
+        // A cart pause can already have spent an item. A failed mob
+        // delivery skips the late item sweep, and another level can tick
+        // next, so commit its contents here while this level is live.
+        if !matches!(ticked, Ok(Ok(()))) {
+            self.finish_interrupted_item_turns();
+        }
+        let ticked = ticked.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         self.dismount_underwater_mob_riders();
         ticked
     }
@@ -1539,6 +1547,22 @@ impl Game<'_> {
         let levels = self.tickets.levels();
         move |x, z| levels.loaded_entity_ticking(x >> 4, z >> 4)
     }
+    /// LivingEntity.die runs when the killing blow lands. The initial
+    /// sweep takes deaths since the last tick. A projectile that waited
+    /// for a cart can also land a killing blow during the mob pass.
+    pub(super) fn settle_mob_deaths(&mut self) {
+        let killed: Vec<Mob> = self
+            .mobs
+            .iter()
+            .filter(|m| !m.alive() && !m.removed && !self.died.contains(&m.id))
+            .cloned()
+            .collect();
+        for m in killed {
+            self.died.insert(m.id);
+            self.mob_died(&m);
+        }
+    }
+
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
     /// projectiles and effects that follow from them.
     pub(super) fn tick_creature_entities(&mut self) -> Result<()> {
@@ -1569,6 +1593,10 @@ impl Game<'_> {
             self.creatures.ticked.clear();
             let primable = self.sulfur_cubes_adopted_explosive();
             self.deliver_pending_mob_actions(level_id)?;
+            self.advance_to_mob_turn(
+                horizon_client::join_seq::JoinSeq::MAX,
+                &mut Default::default(),
+            )?;
             return self.finish_creature_entities(&mut laps, &primable);
         }
         // `EntityEvent.Size` for the sizes that changed outside the mob ticks (spawns,
@@ -1579,18 +1607,7 @@ impl Game<'_> {
         // start of this pass takes its killer from the credit map in
         // `mob_died` below.
         self.resolve_last_hurt_by_refs();
-        // LivingEntity.die runs when the killing blow lands: mobs killed
-        // since the last tick (by the player, explosions...) die first.
-        let killed: Vec<Mob> = self
-            .mobs
-            .iter()
-            .filter(|m| !m.alive() && !m.removed && !self.died.contains(&m.id))
-            .cloned()
-            .collect();
-        for m in killed {
-            self.died.insert(m.id);
-            self.mob_died(&m);
-        }
+        self.settle_mob_deaths();
         // Their victims have been looted and mourned: no charged creeper is
         // waiting any more.
         // Resolve saved anger UUIDs before the mobs run baseTick.
@@ -1671,6 +1688,9 @@ impl Game<'_> {
         let passenger_objects = self.retained_passenger_snapshot(uuid);
         let mut pending = self.creatures.pending.remove(level_id).unwrap_or_default();
         let primable = self.sulfur_cubes_adopted_explosive();
+        let mob_turns = self.mob_turns(&mut snapshot);
+        let interleaved = !mob_turns.roots.is_empty() || !self.ordered.waiting_carts.is_empty();
+        let mut cart_result = Ok(());
         let mut mobs = self.mobs.lift();
         #[cfg(test)]
         super::entity::taken_pass_tests::after_take(self);
@@ -1716,6 +1736,8 @@ impl Game<'_> {
         let lent = horizon_client::health::LentLevel::take(&mut self.world);
         let (lent, dispatch_panic) = self.tick_borrowed_creatures(borrowed_tick::BorrowedMobTick {
             mobs: &mut mobs,
+            mob_turns,
+            cart_result: &mut cart_result,
             doses: &mut doses,
             snapshot: &mut snapshot,
             passenger_objects: &passenger_objects,
@@ -1800,7 +1822,12 @@ impl Game<'_> {
         self.creatures.event_buf = events;
         // The tail doses only of a pass that completed; the clouds go back
         // into the level either way (`finish_cloud_doses`).
-        self.finish_cloud_doses(doses, &mut dead, dispatch_panic.is_none());
+        self.finish_cloud_doses(
+            doses,
+            &mut dead,
+            dispatch_panic.is_none(),
+            interleaved.then_some(&mut cart_result),
+        );
         if let Some(payload) = dispatch_panic {
             // Restoration may itself panic and replace this payload; a second
             // destructor panic may abort. panic=abort cannot recover at all.
@@ -1820,6 +1847,12 @@ impl Game<'_> {
             }
         }
         laps.lap("creature_retain");
+        // Keep the first ordered error, but deliver deaths and fuse
+        // effects below before returning it. Their rows have gone.
+        let cart_result = cart_result.and(self.advance_to_mob_turn(
+            horizon_client::join_seq::JoinSeq::MAX,
+            &mut Default::default(),
+        ));
         self.sync_riders();
         self.tick_skeleton_traps();
         self.guardian_bubbles();
@@ -1887,6 +1920,7 @@ impl Game<'_> {
             let bounds = m.bounds();
             self.effects_on_death(&names, bounds, m.silent, Some(m.id), Some(&mut m.random));
         }
+        cart_result?;
         delivery?;
         self.finish_creature_entities(&mut laps, &primable)
     }
@@ -1937,9 +1971,6 @@ impl Game<'_> {
     ) -> Result<()> {
         self.drain_entity_inside();
         laps.lap("creature_events");
-        // Carts held behind an earlier mob tick after it and before the
-        // ordered entities that joined after them.
-        self.tick_deferred_carts()?;
         self.ordered_before(super::ordered_tick::Batch::Projectiles)?;
         let late_cut = self.ordered.late_stand_cut();
         self.tick_projectiles_until(horizon_client::join_seq::JoinSeq::UNJOINED, late_cut, true)?;

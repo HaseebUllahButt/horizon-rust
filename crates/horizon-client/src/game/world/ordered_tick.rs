@@ -29,6 +29,18 @@ pub(super) struct OrderedTicks {
     /// For each batch of another kind, in tick order (see [`Batch`]): the
     /// lowest join number among it and every batch after it.
     suffix_min: [JoinSeq; Batch::COUNT],
+    /// The first mob root, including a passenger at its vehicle's join.
+    pub(super) first_mob: Option<JoinSeq>,
+    /// Carts behind that root, earliest at the back for the mob walk.
+    pub(super) waiting_carts: Vec<JoinSeq>,
+    /// The cart family asks its listeners once, even across mob turns.
+    pub(super) cart_round: Option<super::native_ticks::TickRound>,
+    /// A later trident must see the cart after its move, even if an
+    /// earlier mob has held that move back past the usual trident pass.
+    pub(super) waiting_tridents: Vec<JoinSeq>,
+    /// A rocket must not kill the target of an earlier delayed trident.
+    pub(super) waiting_rockets: Vec<JoinSeq>,
+    pub(super) trident_round: Option<super::native_ticks::TickRound>,
     /// The earliest waiting armor stand's join this tick, or [`JoinSeq::MAX`]
     /// when none waits. Projectiles at or after it tick after those stands.
     late_stand_cut: Option<JoinSeq>,
@@ -48,9 +60,14 @@ pub(super) struct OrderedTicks {
     /// The falling blocks (id, join) that ended a tick still falling with a part listening to
     /// `falling_tick`, delivered after the pass.
     pub(super) falling_ticked: Vec<(u32, JoinSeq)>,
-    /// Unridden minecarts that joined after an entity of a later batch. They
-    /// tick after that batch, with the ordered entities before their turn.
-    pub(super) deferred_carts: Vec<(JoinSeq, u32)>,
+}
+
+/// A rider can have joined before an earlier root. Only its tick view
+/// moves, so keep the same identity-to-row map used after a callback.
+#[derive(Default)]
+pub(super) struct MobTurns {
+    pub(super) roots: Vec<JoinSeq>,
+    pub(super) positions: Option<horizon_client::fast_hash::FxHashMap<u32, usize>>,
 }
 
 /// Changes to one level's `EntityTickList` after the entities join.
@@ -68,7 +85,46 @@ pub(super) struct TickRestarts {
     restarted: horizon_client::fast_hash::FxHashMap<JoinSeq, JoinSeq>,
 }
 
+/// A trident behind a waiting cart must see its move. A rocket
+/// behind that trident must see its hit. Keep earlier shots in the
+/// normal pass and the rest in reverse order for the mob walk.
+pub(super) fn split_shots(
+    turns: impl ExactSizeIterator<Item = JoinSeq>,
+    after: &[JoinSeq],
+    waiting: &mut Vec<JoinSeq>,
+) -> Vec<JoinSeq> {
+    let Some(&first) = after.last() else {
+        return turns.collect();
+    };
+    let mut now = Vec::with_capacity(turns.len());
+    for join in turns {
+        if join > first {
+            waiting.push(join);
+        } else {
+            now.push(join);
+        }
+    }
+    waiting.sort_unstable_by(|a, b| b.cmp(a));
+    now
+}
+
 impl OrderedTicks {
+    /// The next waiting turn ahead of a mob or dose. An item must be
+    /// strictly earlier. A rider's own cart is due at its root join.
+    pub(super) fn next_turn_before(&self, root: JoinSeq) -> Option<JoinSeq> {
+        let turn = self
+            .waiting_carts
+            .last()
+            .into_iter()
+            .chain(self.waiting_tridents.last())
+            .chain(self.waiting_rockets.last())
+            .min()
+            .copied()
+            .filter(|&join| join <= root);
+        let cut = root.min(self.suffix_min[Batch::Projectiles as usize]);
+        turn.into_iter().chain(self.items.first_before(cut)).min()
+    }
+
     /// Where the entity that joined as `join` is in the tick order: where it
     /// joined, or where it last started ticking again.
     pub(super) fn tick_key(&self, join: JoinSeq) -> JoinSeq {
@@ -215,30 +271,31 @@ impl Game<'_> {
     /// Counting a passenger's own join here can hold an earlier item behind
     /// its vehicle, or let a later one between the vehicle and its rider.
     fn first_mob_turn(&self) -> Option<JoinSeq> {
-        if self.dropped.is_empty() {
+        if self.dropped.is_empty() && self.carts.is_empty() {
             return self.mobs.min_join();
         }
+        self.mob_root_turns().min()
+    }
+
+    fn mob_root_turns(&self) -> impl Iterator<Item = JoinSeq> + '_ {
         // Only a ride needs the parent and join lookups. Keep the lists in
         // their original order for the actual vehicle and mob ticks.
         let mut rides = None;
-        self.mobs
-            .iter()
-            .map(|mob| {
-                let Some(parent) = mob.extra.mount else {
-                    return mob.join;
-                };
-                let turns = rides.get_or_insert_with(|| {
-                    self.carts
-                        .iter()
-                        .map(|c| (c.id, (c.join, None)))
-                        .chain(self.boats.iter().map(|b| (b.id, (b.join, None))))
-                        .chain(self.mobs.iter().map(|m| (m.id, (m.join, m.extra.mount))))
-                        .collect::<horizon_client::fast_hash::FxHashMap<_, _>>()
-                });
-                let root = super::pick_entity::root_with_parents(parent, &|id| turns.get(&id)?.1);
-                turns.get(&root).map_or(mob.join, |&(join, _)| join)
-            })
-            .min()
+        self.mobs.iter().map(move |mob| {
+            let Some(parent) = mob.extra.mount else {
+                return mob.join;
+            };
+            let turns = rides.get_or_insert_with(|| {
+                self.carts
+                    .iter()
+                    .map(|c| (c.id, (c.join, None)))
+                    .chain(self.boats.iter().map(|b| (b.id, (b.join, None))))
+                    .chain(self.mobs.iter().map(|m| (m.id, (m.join, m.extra.mount))))
+                    .collect::<horizon_client::fast_hash::FxHashMap<_, _>>()
+            });
+            let root = super::pick_entity::root_with_parents(parent, &|id| turns.get(&id)?.1);
+            turns.get(&root).map_or(mob.join, |&(join, _)| join)
+        })
     }
 
     /// A level tick starts: what has joined so far ticks this tick.
@@ -248,13 +305,14 @@ impl Game<'_> {
         let pending_buf = std::mem::take(&mut self.ordered.pending_buf);
         let mut falling_ticked = std::mem::take(&mut self.ordered.falling_ticked);
         falling_ticked.clear();
+        let first_mob = self.first_mob_turn();
         let firsts = [
             self.armor_stands.min_join(),
             self.boats.min_join(),
             self.carts.min_join(),
             self.tridents.min_join(),
             self.rockets.min_join(),
-            self.first_mob_turn(),
+            first_mob,
             self.creatures.projectiles.min_join(),
             self.resident_entities.general.rows.min_join(),
         ];
@@ -275,47 +333,19 @@ impl Game<'_> {
             items,
             done: None,
             suffix_min,
+            first_mob,
+            waiting_carts: Vec::new(),
+            cart_round: None,
+            waiting_tridents: Vec::new(),
+            waiting_rockets: Vec::new(),
+            trident_round: None,
             late_stand_cut: None,
             lava_random: None,
             unsimulated: None,
             pending_buf,
             restarts: std::mem::take(&mut self.ordered.restarts),
             falling_ticked,
-            deferred_carts: Vec::new(),
         };
-    }
-
-    /// A later batch holds an entity that joined before `join`, so this
-    /// vehicle must wait until that batch has ticked.
-    pub(super) fn blocked_by_later(&self, next: Batch, join: JoinSeq) -> bool {
-        self.ordered.born != JoinSeq::UNJOINED && self.ordered.suffix_min[next as usize] < join
-    }
-
-    /// Whether an ordered entity joined before `join` and has not ticked yet.
-    pub(super) fn ordered_pending_before(&self, join: JoinSeq) -> bool {
-        let ordered = &self.ordered;
-        if ordered.items.due_before(join) {
-            return true;
-        }
-        let done = ordered.done;
-        let due = |entity_join: JoinSeq| {
-            let key = ordered.tick_key(entity_join);
-            key < join && key < ordered.born && done.is_none_or(|d| key > d)
-        };
-        (self.orbs.min_join().is_some_and(|j| j < join) && self.orbs.iter().any(|o| due(o.join)))
-            || (self.tnts.min_join().is_some_and(|j| j < join)
-                && self.tnts.iter().any(|t| due(t.join)))
-            || (self.falling.min_join().is_some_and(|j| j < join)
-                && self.falling.iter().any(|f| due(f.join)))
-            || (self.others.min_join().is_some_and(|j| j < join)
-                && self
-                    .others
-                    .iter()
-                    .any(|o| is_unsimulated_other(o) && due(o.join)))
-    }
-
-    pub(super) fn defer_cart(&mut self, join: JoinSeq, id: u32) {
-        self.ordered.deferred_carts.push((join, id));
     }
 
     /// Tick the ordered entities that joined before `cut` and have not yet
@@ -700,6 +730,104 @@ impl Game<'_> {
         self.run_ordered_ticks(cut, false)?;
         self.vehicles_ticking(true);
         Ok(true)
+    }
+
+    /// As in `ServerLevel.tickPassenger`, a rider takes its turn at its
+    /// root's join. Nested passengers follow each seat in boarding order.
+    pub(super) fn mob_turns(&self, snapshot: &mut [horizon_client::mobs::Seen]) -> MobTurns {
+        if self.carts.is_empty()
+            || (self.ordered.next_turn_before(JoinSeq::MAX).is_none()
+                && !self.mobs.iter().any(|m| m.extra.mount.is_some()))
+        {
+            return MobTurns::default();
+        }
+        let mut roots: Vec<_> = self.mob_root_turns().collect();
+        let mut positions = None;
+        if !roots.windows(2).all(|w| w[0] < w[1]) {
+            let rows: horizon_client::fast_hash::FxHashMap<_, _> = snapshot
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.id, i))
+                .collect();
+            // Only riders sharing a root need a boarding path. Bound
+            // malformed cycles just as in the root lookup.
+            let seats = |mut i: usize| {
+                let mut path = Vec::new();
+                for _ in 0..rows.len() {
+                    let mob = &self.mobs[i];
+                    let Some(parent) = mob.extra.mount else { break };
+                    path.push((mob.extra.vehicle_order, mob.id));
+                    let Some(&slot) = rows.get(&parent) else {
+                        break;
+                    };
+                    i = slot;
+                }
+                path.reverse();
+                path
+            };
+            snapshot.sort_by(|a, b| {
+                let (a, b) = (rows[&a.id], rows[&b.id]);
+                roots[a]
+                    .cmp(&roots[b])
+                    .then_with(|| seats(a).cmp(&seats(b)))
+            });
+            roots.sort_unstable();
+            positions = Some(rows);
+        }
+        MobTurns { roots, positions }
+    }
+
+    /// At a mob boundary the owning rows and level random are live again.
+    /// Run earlier carts, shots and items. A cart at the rider's root
+    /// is itself due before the passenger.
+    pub(in crate::game) fn advance_to_mob_turn(
+        &mut self,
+        root: JoinSeq,
+        pass: &mut super::minecarts::CartPass,
+    ) -> Result<()> {
+        let cut = self.ordered.suffix_min[Batch::Projectiles as usize];
+        // Keep adjacent turns in the same family together. A delayed
+        // cart can hold up a later trident and it in turn a later rocket.
+        let next_join = |turns: &[JoinSeq]| turns.last().copied().unwrap_or(JoinSeq::MAX);
+        loop {
+            let cart = next_join(&self.ordered.waiting_carts);
+            let trident = next_join(&self.ordered.waiting_tridents);
+            let rocket = next_join(&self.ordered.waiting_rockets);
+            let first = cart.min(trident).min(rocket);
+            if first == JoinSeq::MAX || first > root {
+                break;
+            }
+            let (waiting, next) = if first == cart {
+                (&mut self.ordered.waiting_carts, trident.min(rocket))
+            } else if first == trident {
+                (&mut self.ordered.waiting_tridents, cart.min(rocket))
+            } else {
+                (&mut self.ordered.waiting_rockets, cart.min(trident))
+            };
+            let split = waiting.partition_point(|&join| join > root.min(next));
+            let mut joins = waiting.split_off(split);
+            joins.reverse();
+            self.run_ordered_ticks(first.min(cut), false)?;
+            if first == cart {
+                self.tick_deferred_carts(joins, pass)?;
+                if self.ordered.waiting_carts.is_empty() {
+                    self.tick_vehicle_watch();
+                }
+            } else {
+                if first == trident {
+                    self.tick_trident_joins(joins);
+                } else {
+                    self.tick_rocket_joins(joins);
+                }
+                // The victim may already have taken its turn. Deliver
+                // the death here so its drops are present this tick.
+                self.settle_mob_deaths();
+            }
+        }
+        if root != JoinSeq::MAX && self.ordered.items.due_before(root.min(cut)) {
+            self.run_ordered_ticks(root.min(cut), false)?;
+        }
+        Ok(())
     }
 
     /// Drains the ordered entities that joined before `cut` and have not
