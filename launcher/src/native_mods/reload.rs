@@ -176,7 +176,7 @@ pub fn reload_mixins(
     send: impl Fn(&str) -> Result<Value, String>,
 ) -> Result<u64, String> {
     require_consent().map_err(String::from)?;
-    if !CLI_TRUSTED.with(|trusted| trusted.get()) {
+    if !world_guard::cli_trusted() {
         return Err(tr("Reloading native code requires --trust-native-code.").into());
     }
     // The initial build verified and cached the signed lists. Read them once

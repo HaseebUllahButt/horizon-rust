@@ -245,6 +245,9 @@ pub trait LodSampler: Send {
     fn drain_details(&mut self) -> Vec<LodDetail> {
         Vec::new()
     }
+    /// Set once the far terrain is going away, for this sampler and its forks:
+    /// nothing reads what they return any more, so long reads end early.
+    fn set_stop(&mut self, _stop: &Arc<std::sync::atomic::AtomicBool>) {}
     /// A loaded chunk's summary, made on the far-terrain worker.
     fn observed(&mut self, _key: (i32, i32), _columns: &Arc<[crate::lod::Column; 256]>) {}
     /// Reduced far detail (`graphics::FarDetail::Reduced`): `grid` may then
@@ -6835,11 +6838,11 @@ mod tests {
                 ))
                 .unwrap(),
         );
-        let facts = BlockFacts::load(&root, assets.registry).unwrap();
-        let visibility = models::load_visibility(&root, assets.registry).unwrap();
+        let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+        let visibility = models::load_visibility(&root, &assets.registry).unwrap();
         let context = Arc::new(WorkerContext {
             tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-            light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+            light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
             biomes: Arc::new(
                 Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                     root.to_path_buf(),
@@ -6937,11 +6940,11 @@ mod tests {
                 ))
                 .unwrap(),
         );
-        let facts = BlockFacts::load(&root, assets.registry).unwrap();
-        let visibility = models::load_visibility(&root, assets.registry).unwrap();
+        let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+        let visibility = models::load_visibility(&root, &assets.registry).unwrap();
         Arc::new(WorkerContext {
             tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-            light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+            light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
             biomes: Arc::new(
                 Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                     root.to_path_buf(),
