@@ -1842,18 +1842,29 @@ impl Game<'_> {
     /// FishingHookRenderer: each line, 16 black `lines` segments sagging
     /// from a quarter block above the hook to the rod in its owner's hand,
     /// `width` pixels wide (`Window.getAppropriateLineWidth`).
-    pub(super) fn fishing_line(&self, alpha: f64, size: [u32; 2]) -> Vec<Line> {
+    pub(super) fn fishing_line(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+        size: [u32; 2],
+    ) -> Vec<Line> {
+        let view = super::native_entity_renderers::views().get("minecraft:fishing_bobber");
         let own = self
             .hook_position(alpha)
-            .filter(|_| {
-                self.hook
-                    .as_ref()
-                    .is_some_and(|h| !self.render_canceled(h.id))
+            .filter(|&p| {
+                !view.too_far(camera, p)
+                    && self
+                        .hook
+                        .as_ref()
+                        .is_some_and(|h| !self.render_canceled(h.id))
             })
             .zip(self.rod_hand_position(alpha, size));
         let width = horizon_client::gfx::outline_width(size[0]);
         let mut lines = Vec::new();
-        for (hook, hand) in own.into_iter().chain(self.remote_hook_ends(alpha)) {
+        for (hook, hand) in own
+            .into_iter()
+            .chain(self.remote_hook_ends(camera, alpha, view))
+        {
             let offset = (hand - (hook + glam::DVec3::new(0.0, 0.25, 0.0))).as_vec3();
             let point = |a: f32| {
                 let y = offset.y * (a * a + a) * 0.5 + 0.25;
@@ -2821,7 +2832,9 @@ impl Game<'_> {
     /// (hook, hand) this frame.
     fn remote_hook_ends(
         &self,
+        camera: glam::DVec3,
         alpha: f64,
+        view: super::entity_culling::EntityView,
     ) -> impl Iterator<Item = (glam::DVec3, glam::DVec3)> + '_ {
         let lerp = move |a: Vec3, b: Vec3| {
             glam::DVec3::new(
@@ -2833,6 +2846,10 @@ impl Game<'_> {
         let hooks = self.remote_hooks.iter();
         let hooks = hooks.filter(|h| !self.render_canceled(h.id));
         hooks.filter_map(move |h| {
+            let hook = lerp(h.previous, h.position);
+            if view.too_far(camera, hook) {
+                return None;
+            }
             let owner = self.mobs.iter().find(|m| m.id == h.owner)?;
             let feet = lerp(owner.previous, owner.position);
             let body = mod_api::client::camera::lerp(
@@ -2851,7 +2868,7 @@ impl Game<'_> {
             );
             let eye = owner.eye_y() - owner.position.y;
             let hand = feet + glam::DVec3::new(offset.x, eye + offset.y, offset.z);
-            Some((lerp(h.previous, h.position), hand))
+            Some((hook, hand))
         })
     }
 }
