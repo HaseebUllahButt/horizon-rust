@@ -339,6 +339,8 @@ pub(super) fn measure(
         baseline: Sample::mean(&baselines).ok_or("no baseline")?,
         screenshot: BASELINE_SHOT.to_owned(),
         suggestions,
+        tested: false,
+        apis: Vec::new(),
         identity: Default::default(),
     };
     let path = dir.join(RESULTS_FILE);

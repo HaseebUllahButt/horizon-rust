@@ -23,8 +23,8 @@ use crate::{
 
 mod benchmark;
 pub use benchmark::{
-    BenchmarkAction, BenchmarkLimit, BenchmarkRow, BenchmarkSuggestion, BenchmarkSummary,
-    BenchmarkView, change_name, suggestion_name,
+    BenchmarkAction, BenchmarkApi, BenchmarkLimit, BenchmarkRow, BenchmarkSuggestion,
+    BenchmarkSummary, BenchmarkView, change_name, suggestion_name,
 };
 
 /// The language key of the screen's name.

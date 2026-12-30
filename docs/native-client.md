@@ -22,31 +22,35 @@ The launcher does not create firewall rules or change network-profile settings.
 From the title screen, open **Options → Video Settings → Graphics Benchmark** and press
 **Run benchmark**. The page lists the settings that are yours to choose: render, simulation
 and LOD distance, smooth lighting, anti-aliasing, upscaling and shaders. Set them the way
-you want to play, then press **Start benchmark**; it never changes them.
+you want to play, then press **Start benchmark**; it never changes them. It reports your FPS,
+1% low, stutters and whether the processor or the graphics card holds you back.
 
-The benchmark opens a world of its own in your window, with your settings, resource packs,
-shader packs and mods. Changes are held in memory and put back afterwards; your settings
-files are not written during a run (VSync and Dynamic Resolution are off and the frame limit
-is raised, so they don't hide a gain). It flies one scene with a long view, 200 mobs and armor stands, 300
-chests, signs, bells and banners, rain and smoke, and first reports your FPS, 1% low, stutters and whether the processor or the
-graphics card holds you back. Then it tries extra settings one at a time, only those that
-can help that side and would draw less than you do now: simple distant chunks, decorations
-and mobs, opaque ice, clouds, particles, entity shadows, mipmaps, biome blend, entity
-distance, weather radius and leaves.
+It opens a world of its own in your window, with your settings, resource packs, shader packs
+and mods. Changes are held in memory and put back afterwards; your settings files are not
+written during a run (VSync and Dynamic Resolution are off and the frame limit is raised, so
+they don't hide a gain). It flies one scene with a long view, 200 mobs and armor stands, 300
+chests, signs, bells and banners, rain and smoke. Each measured flight waits for the chunks
+and distant terrain to finish loading.
 
-Each measured flight waits for the chunks and distant terrain to finish loading. A change
-that looks faster is flown a second time against your settings to confirm it. Only changes that gain more than the noise of the machine are listed, each with its gain and
-a switch. **Compare pictures** shows the scene without and with it, taken at twice the
-window's size: drag across the picture or use the slider, and scroll to zoom in. Every gain is measured on its own, so several together may gain less than
-their sum; run the benchmark again to see where you are. **Test other graphics APIs** then
-measures each in a game of its own on a copy of your settings, since changing API needs a
-restart.
+**Test other graphic settings** then tries extra settings one at a time, only those that can
+help the side holding you back and would draw less than you do now: simple distant chunks,
+decorations and mobs, opaque ice, clouds, particles, entity shadows, mipmaps, biome blend,
+entity distance, weather radius and leaves. A change that looks faster is flown a second time
+against your settings to confirm it. Only changes that gain more than the noise of the machine
+are listed, each with its gain and a switch. **Compare pictures** shows the scene without and
+with it, taken at up to eight times the window's size: drag across the picture or use the
+slider, and scroll to zoom in. Every gain is measured on its own, so several together may gain
+less than their sum; run the benchmark again to see where you are.
+
+**Test other graphics APIs** measures each API in a game of its own on a copy of your
+settings, since changing API needs a restart. It lists every API's FPS against the one in
+use, and offers a switch for a faster one.
 
 The first run generates the benchmark world out to your render distance ("Preparing the
 world") and keeps it under `graphics-benchmark/` in the game folder. A longer render
-distance or a new game build generates it again. To stop a run, press **Stop** or Esc; for the API test, also **Stop benchmark**
-on the page. Results are
-local to the instance, GPU, driver and game build.
+distance or a new game build generates it again. To stop a run, press **Stop** or Esc; for
+the API test, also **Stop benchmark** on the page. Results are local to the instance, GPU,
+driver and game build.
 
 ## musl Linux: manual installation
 

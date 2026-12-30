@@ -198,6 +198,14 @@ pub struct Suggestion {
     pub screenshot: String,
 }
 
+/// One graphics API's measurement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ApiRun {
+    pub api: String,
+    /// `None`: it didn't run on this computer.
+    pub sample: Option<Sample>,
+}
+
 /// What a run found. The worker writes it; the game keeps it until the next run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Results {
@@ -207,6 +215,12 @@ pub struct Results {
     /// The screenshot every suggestion's is compared with.
     pub screenshot: String,
     pub suggestions: Vec<Suggestion>,
+    /// Extra settings were tried, not only the player's own measured.
+    #[serde(default)]
+    pub tested: bool,
+    /// Every graphics API measured, the one in use first; empty until they are tested.
+    #[serde(default)]
+    pub apis: Vec<ApiRun>,
     /// The hardware and build measured, set by the game that keeps the results.
     #[serde(default)]
     pub identity: Identity,

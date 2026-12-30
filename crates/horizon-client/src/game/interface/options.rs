@@ -15,11 +15,7 @@ use mod_api::{DynamicTextureAddress, DynamicTextureFilter, DynamicTextureSampler
 use serde_json::{Value, json};
 use winit::{event::MouseButton, keyboard::KeyCode, window::Fullscreen};
 
-/// The widest a benchmark picture is kept for the comparison.
-const PICTURE_WIDTH: u32 = 4096;
-
-/// A screenshot's size and RGBA pixels, every nth of them where it is wider than the comparison
-/// keeps, to stay within the dynamic textures' budget.
+/// A screenshot's size and RGBA pixels.
 fn read_picture(path: &std::path::Path) -> Result<([u32; 2], Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path)?));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -30,18 +26,15 @@ fn read_picture(path: &std::path::Path) -> Result<([u32; 2], Vec<u8>)> {
     if channels < 3 {
         return Err("not a colour picture".into());
     }
-    let (width, height) = (info.width as usize, info.height as usize);
-    let step = info.width.div_ceil(PICTURE_WIDTH).max(1) as usize;
-    let mut rgba = Vec::new();
-    for y in (0..height).step_by(step) {
-        for x in (0..width).step_by(step) {
-            let at = (y * width + x) * channels;
-            rgba.extend_from_slice(&data[at..at + 3]);
-            rgba.push(255);
-        }
-    }
-    let size = [width.div_ceil(step), height.div_ceil(step)].map(|v| v as u32);
-    Ok((size, rgba))
+    data.truncate(info.buffer_size());
+    let rgba = if channels == 4 {
+        data
+    } else {
+        data.chunks_exact(channels)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect()
+    };
+    Ok(([info.width, info.height], rgba))
 }
 
 /// `CommonLinks.ACCESSIBILITY_HELP`, the Accessibility page's footer link.
@@ -269,7 +262,8 @@ impl Game<'_> {
     /// (`graphics_ui::set_key`) and `Event::Changed`.
     fn graphics_benchmark(&mut self, action: BenchmarkAction) -> Result<()> {
         match action {
-            BenchmarkAction::Start => super::graphics_tuning::start(self),
+            BenchmarkAction::Start => super::graphics_tuning::start(self, false),
+            BenchmarkAction::TestSettings => super::graphics_tuning::start(self, true),
             BenchmarkAction::TestApis => {
                 let window = self.window.as_ref().map_or(self.options.window_size, |w| {
                     w.inner_size().to_logical::<u32>(w.scale_factor()).into()
@@ -299,24 +293,38 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// Loads a suggestion's two pictures into textures of their own and shows them.
+    /// Loads a suggestion's two pictures and shows them.
     fn compare_benchmark_pictures(&mut self, index: usize) -> Result<()> {
+        use horizon_client::benchmark_compare::{Compare, Picture};
         let view = super::graphics_tuning::shown().ok_or("no benchmark")?;
         let suggestion = view.suggestions.get(index).ok_or("no such suggestion")?;
-        let pictures = suggestion.pictures.as_ref().ok_or("no pictures")?;
+        let [before, after] = suggestion.pictures.as_ref().ok_or("no pictures")?;
+        let load = |path: &std::path::Path| {
+            read_picture(path).map(|(size, rgba)| Picture::new(size, rgba))
+        };
+        let pictures = [load(before)?, load(after)?];
+        // Only the shown part is drawn from, at the window's own size.
+        let [width, height] = pictures[0].size();
+        let across = self
+            .window
+            .as_ref()
+            .map_or(width, |w| w.inner_size().width)
+            .clamp(1, width.min(4096));
+        let size = [
+            across,
+            (u64::from(height) * u64::from(across) / u64::from(width)).max(1) as u32,
+        ];
+        let blank = vec![0; size[0] as usize * size[1] as usize * 4];
         let mut textures = [0; 2];
-        let mut size = [0; 2];
-        for (side, path) in pictures.iter().enumerate() {
-            let (picture_size, picture) = read_picture(path)?;
-            size = picture_size;
-            let id =
-                Identifier::parse(["horizon:benchmark_before", "horizon:benchmark_after"][side])
-                    .map_err(|_| "bad texture id")?;
+        for (side, name) in ["horizon:benchmark_before", "horizon:benchmark_after"]
+            .into_iter()
+            .enumerate()
+        {
+            let id = Identifier::parse(name).map_err(|_| "bad texture id")?;
             let owner = Some("horizon");
             if self.dynamic_textures.lookup(&id.to_string()).is_some() {
-                self.dynamic_textures.update(owner, &id, size, &picture)?;
+                self.dynamic_textures.update(owner, &id, size, &blank)?;
             } else {
-                // Linear, so a picture finer than the screen isn't shimmering.
                 let sampler = DynamicTextureSampler::new(
                     DynamicTextureFilter::Linear,
                     DynamicTextureAddress::ClampToEdge,
@@ -326,7 +334,7 @@ impl Game<'_> {
                     owner,
                     &id,
                     size,
-                    &picture,
+                    &blank,
                     sampler,
                 )?;
             }
@@ -336,11 +344,32 @@ impl Game<'_> {
                 .ok_or("texture not kept")?
                 .0;
         }
-        self.ui.options.compare = Some(horizon_client::benchmark_compare::Compare::new(
+        self.ui.options.compare = Some(Compare::new(
+            pictures,
             textures,
             size,
             horizon_client::graphics_ui::suggestion_name(suggestion),
         ));
+        self.refill_benchmark_compare()
+    }
+
+    /// Redraws the comparison's textures after a zoom.
+    pub(in crate::game) fn refill_benchmark_compare(&mut self) -> Result<()> {
+        let Some(compare) = &mut self.ui.options.compare else {
+            return Ok(());
+        };
+        let Some(parts) = compare.refill() else {
+            return Ok(());
+        };
+        let size = compare.size;
+        for (name, part) in ["horizon:benchmark_before", "horizon:benchmark_after"]
+            .into_iter()
+            .zip(&parts)
+        {
+            let id = Identifier::parse(name).map_err(|_| "bad texture id")?;
+            self.dynamic_textures
+                .update(Some("horizon"), &id, size, part)?;
+        }
         Ok(())
     }
 

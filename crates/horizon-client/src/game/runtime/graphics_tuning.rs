@@ -3,8 +3,8 @@
 //! own, which runs on a copy of the settings in a scratch folder.
 use horizon_bench::Gpu;
 use horizon_bench::suggest::{
-    API_KEY, API_NOISE, CANDIDATES, Change, Identity, Limit, Plan, RESULTS_VERSION, Results,
-    Suggestion, gain,
+    API_KEY, API_NOISE, ApiRun, CANDIDATES, Change, Identity, Limit, Plan, RESULTS_VERSION,
+    Results, Suggestion, gain,
 };
 use horizon_client::benchmark::{
     InGame, InGameEvent, PLAN_FILE, RESULTS_DIR, RESULTS_FILE, STOPPED_EXIT, SUGGEST_SCENARIO,
@@ -12,7 +12,7 @@ use horizon_client::benchmark::{
 };
 use horizon_client::graphics::{GraphicsApi, PresentMode};
 use horizon_client::graphics_ui::{
-    BenchmarkLimit, BenchmarkSuggestion, BenchmarkSummary, BenchmarkView,
+    BenchmarkApi, BenchmarkLimit, BenchmarkSuggestion, BenchmarkSummary, BenchmarkView,
 };
 use horizon_client::options_ui::Page;
 use horizon_client::settings::Settings;
@@ -52,6 +52,8 @@ struct Run {
     window: [u32; 2],
     /// The API setting and the other APIs to measure.
     api: String,
+    /// The API in use now.
+    current_api: String,
     other_apis: Vec<&'static str>,
 }
 
@@ -133,12 +135,7 @@ fn prepare_worker(dir: &Path, run: &Run, api: Option<&str>) -> io::Result<()> {
             ],
         ),
     )?;
-    // Pictures at twice the window's size, to zoom into.
-    let mut graphics = vec![
-        ("presentMode", "auto"),
-        ("dynamicResolution", "false"),
-        ("screenshotQuality", "2"),
-    ];
+    let mut graphics = vec![("presentMode", "auto"), ("dynamicResolution", "false")];
     if let Some(api) = api {
         graphics.push((API_KEY, api));
     }
@@ -364,12 +361,20 @@ fn test_apis(
     progress(0.0);
     let current = measure(run, &world, None)?;
     results.suggestions.retain(|s| s.change.key != API_KEY);
+    results.apis = vec![ApiRun {
+        api: run.current_api.clone(),
+        sample: Some(current.baseline),
+    }];
     for (index, api) in run.other_apis.iter().enumerate() {
         progress((index + 1) as f64 / total);
         let other = measure(run, &world, Some(api));
         if STOP.load(Ordering::Relaxed) {
             return Err(stopped());
         }
+        results.apis.push(ApiRun {
+            api: (*api).to_owned(),
+            sample: other.as_ref().ok().map(|o| o.baseline),
+        });
         match other {
             // An API this computer can't run is just not suggested.
             Err(error) => log::info!("Horizon graphics benchmark: {api} didn't run: {error}"),
@@ -409,6 +414,8 @@ struct Session {
     world: world::Cache,
     taken: world::Taken,
     generated: bool,
+    /// Extra settings are tried, not only the player's own measured.
+    tests: bool,
     outcome: Option<Result<(), String>>,
     scratch: Scratch,
     _lock: File,
@@ -430,8 +437,8 @@ struct Tuning {
     previous_hardware: bool,
     /// Percent of the API test, while it runs.
     testing_apis: Option<u32>,
-    /// A run in this window is going.
-    in_game: bool,
+    /// A run in this window is going; true when it tries extra settings.
+    in_game: Option<bool>,
     next_title_frame: Instant,
     error: Option<&'static str>,
     view: Arc<BenchmarkView>,
@@ -495,7 +502,7 @@ impl Tuning {
             current: Vec::new(),
             previous_hardware,
             testing_apis: None,
-            in_game: false,
+            in_game: None,
             next_title_frame: Instant::now(),
             error: None,
             view: Arc::default(),
@@ -506,7 +513,7 @@ impl Tuning {
     }
 
     fn busy(&self) -> bool {
-        self.in_game || self.testing_apis.is_some()
+        self.in_game.is_some() || self.testing_apis.is_some()
     }
 
     /// The APIs this computer may run besides the one in use.
@@ -532,10 +539,16 @@ impl Tuning {
             error
         } else if self.testing_apis.is_some() {
             "Testing graphics APIs in a second window"
-        } else if self.in_game {
-            "Testing settings"
+        } else if let Some(tests) = self.in_game {
+            if tests {
+                "Testing settings"
+            } else {
+                "Measuring your settings"
+            }
         } else if let Some(results) = &self.results {
-            if results.suggestions.is_empty() {
+            if !results.tested {
+                "Done."
+            } else if results.suggestions.is_empty() {
                 "Done. No change made a measurable difference."
             } else {
                 "Done. Each gain is measured on its own."
@@ -551,7 +564,25 @@ impl Tuning {
             status,
             progress: self.testing_apis,
             can_start: !self.busy(),
+            can_test_settings: !self.busy() && results.is_some(),
             can_test_apis: !self.busy() && results.is_some() && !self.other_apis().is_empty(),
+            apis: results
+                .into_iter()
+                .flat_map(|r| &r.apis)
+                .enumerate()
+                .map(|(i, run)| BenchmarkApi {
+                    faster: results
+                        .and_then(|r| r.apis.first()?.sample)
+                        .zip(run.sample)
+                        .filter(|_| i > 0)
+                        .map(|(current, other)| percent_faster(current.avg_fps, other.avg_fps)),
+                    name: GraphicsApi::from_name(&run.api)
+                        .map_or_else(|| run.api.clone(), |api| api.label().to_owned()),
+                    frames: run
+                        .sample
+                        .map(|s| (s.avg_fps.round() as u32, s.low_1pct_fps.round() as u32)),
+                })
+                .collect(),
             summary: results.map(|r| BenchmarkSummary {
                 average: r.baseline.avg_fps.round() as u32,
                 low: r.baseline.low_1pct_fps.round() as u32,
@@ -677,8 +708,30 @@ fn set_setting(game: &mut super::Game, key: &str, value: &str) {
     }
 }
 
-/// Only the title may start a benchmark: it opens a world of its own.
-pub(super) fn start(game: &mut super::Game) {
+/// Percent more frames than `current`, 0 where the difference is within the noise.
+fn percent_faster(current: f64, other: f64) -> i32 {
+    let ratio = other / current.max(1.0) - 1.0;
+    if ratio.abs() <= API_NOISE {
+        0
+    } else {
+        (ratio * 100.0).round() as i32
+    }
+}
+
+/// The widest a picture is taken.
+const PICTURE_WIDTH: u32 = 10240;
+
+/// The screenshot quality for pictures to zoom deep into, at a `window` this wide.
+fn picture_quality(window: u32) -> u32 {
+    [8, 4]
+        .into_iter()
+        .find(|quality| window.saturating_mul(*quality) <= PICTURE_WIDTH)
+        .unwrap_or(2)
+}
+
+/// Only the title may start a benchmark: it opens a world of its own. With `tests`, extra
+/// settings are tried too.
+pub(super) fn start(game: &mut super::Game, tests: bool) {
     let Some(state) = TUNING.get() else {
         return;
     };
@@ -686,10 +739,10 @@ pub(super) fn start(game: &mut super::Game) {
     if tuning.busy() || game.title.is_none() {
         return;
     }
-    match begin(game, &tuning) {
+    match begin(game, &tuning, tests) {
         Ok(session) => {
             *SESSION.lock().unwrap() = Some(session);
-            tuning.in_game = true;
+            tuning.in_game = Some(tests);
             tuning.error = None;
             tuning.previous_hardware = false;
         }
@@ -701,14 +754,18 @@ pub(super) fn start(game: &mut super::Game) {
     tuning.refresh();
 }
 
-fn begin(game: &mut super::Game, tuning: &Tuning) -> io::Result<Session> {
+fn begin(game: &mut super::Game, tuning: &Tuning, tests: bool) -> io::Result<Session> {
     let state = tuning.dir.join(STATE_DIR);
     let lock = lock(&state)?;
     let scratch = Scratch::new(&state)?;
     write_json(
         &scratch.0.join(PLAN_FILE),
         &Plan {
-            changes: changes(&game.settings),
+            changes: if tests {
+                changes(&game.settings)
+            } else {
+                Vec::new()
+            },
         },
     )?;
     // What the player chose is on disk before anything is held in memory.
@@ -729,7 +786,8 @@ fn begin(game: &mut super::Game, tuning: &Tuning) -> io::Result<Session> {
     }
     game.settings.horizon.present_mode = PresentMode::Auto;
     game.settings.horizon.dynamic_resolution = false;
-    game.settings.horizon.screenshot_quality = 2;
+    let window = game.window.as_ref().map_or(0, |w| w.inner_size().width);
+    game.settings.horizon.screenshot_quality = picture_quality(window);
     game.apply_settings();
     // Locks the person's input out and shows the panel.
     game.options.benchmark = Some(SUGGEST_SCENARIO.into());
@@ -752,6 +810,7 @@ fn begin(game: &mut super::Game, tuning: &Tuning) -> io::Result<Session> {
         world,
         taken,
         generated: false,
+        tests,
         outcome: None,
         scratch,
         _lock: lock,
@@ -760,6 +819,10 @@ fn begin(game: &mut super::Game, tuning: &Tuning) -> io::Result<Session> {
 
 /// Called every frame: once the run is over, closes its world and then puts everything back.
 pub(super) fn tick(game: &mut super::Game) {
+    if let Err(error) = game.refill_benchmark_compare() {
+        log::warn!("Horizon graphics benchmark: couldn't show the pictures: {error}");
+        game.ui.options.compare = None;
+    }
     let mut slot = SESSION.lock().unwrap();
     let Some(session) = slot.as_mut() else {
         return;
@@ -831,12 +894,21 @@ fn finish(game: &mut super::Game, session: Session) {
     let kept = tuning.dir.join(STATE_DIR).join(RESULTS_DIR);
     let results = match session.outcome {
         Some(Ok(())) => {
-            publish(&session.scratch.0, &kept, &tuning.identity).map_err(|error| error.to_string())
+            // Trying settings keeps what the API test found.
+            let previous = tuning.results.as_ref().filter(|_| session.tests);
+            publish(
+                &session.scratch.0,
+                &kept,
+                &tuning.identity,
+                session.tests,
+                previous,
+            )
+            .map_err(|error| error.to_string())
         }
         Some(Err(error)) => Err(error),
         None => Err("no outcome".into()),
     };
-    tuning.in_game = false;
+    tuning.in_game = None;
     match results {
         Ok(results) => {
             tuning.results = Some(results);
@@ -855,11 +927,28 @@ fn finish(game: &mut super::Game, session: Session) {
 }
 
 /// Replaces the last run's results and pictures with this one's.
-fn publish(scratch: &Path, kept: &Path, identity: &Identity) -> io::Result<Results> {
+fn publish(
+    scratch: &Path,
+    kept: &Path,
+    identity: &Identity,
+    tested: bool,
+    previous: Option<&Results>,
+) -> io::Result<Results> {
     let made = scratch.join(RESULTS_DIR);
     let mut results: Results = read_json(&made.join(RESULTS_FILE))?
         .ok_or_else(|| io::Error::other("the run wrote no results"))?;
     results.identity = identity.clone();
+    results.tested = tested;
+    if let Some(previous) = previous {
+        results.apis = previous.apis.clone();
+        let apis = previous.suggestions.iter();
+        results
+            .suggestions
+            .extend(apis.filter(|s| s.change.key == API_KEY).cloned());
+        results
+            .suggestions
+            .sort_by(|a, b| b.gain.total_cmp(&a.gain));
+    }
     write_json(&made.join(RESULTS_FILE), &results)?;
     match fs::remove_dir_all(kept) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -895,6 +984,7 @@ pub(super) fn start_apis(settings: &Settings, window: [u32; 2]) {
         render_distance: settings.render_distance.max(2) as u32,
         window,
         api: settings.horizon.api.name().to_owned(),
+        current_api: tuning.backend.clone(),
         other_apis: tuning.other_apis(),
     };
     STOP.store(false, Ordering::Relaxed);
@@ -961,6 +1051,7 @@ mod tests {
             render_distance: 24,
             window: [1280, 720],
             api: "auto".into(),
+            current_api: "vulkan".into(),
             other_apis: Vec::new(),
         };
         // A change made during the run reaches no worker.

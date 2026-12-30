@@ -13,6 +13,8 @@ pub enum BenchmarkAction {
     /// Leaves that list.
     Back,
     Stop,
+    /// Tries the extra settings.
+    TestSettings,
     /// Measures the other graphics APIs, each in a game of its own.
     TestApis,
     /// Switches a suggestion on, or back to what it was.
@@ -27,6 +29,8 @@ pub enum BenchmarkRow {
     Status,
     /// A line of the measurement.
     Summary(usize),
+    /// A graphics API's line.
+    Api(usize),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -35,7 +39,10 @@ pub struct BenchmarkView {
     /// Percent done of what `status` says is running.
     pub progress: Option<u32>,
     pub can_start: bool,
+    pub can_test_settings: bool,
     pub can_test_apis: bool,
+    /// The graphics APIs as measured, the one in use first.
+    pub apis: Vec<BenchmarkApi>,
     pub summary: Option<BenchmarkSummary>,
     pub suggestions: Vec<BenchmarkSuggestion>,
 }
@@ -55,6 +62,15 @@ pub struct BenchmarkSummary {
     pub low: u32,
     pub stutters: u64,
     pub limit: BenchmarkLimit,
+}
+
+#[derive(Clone, Debug)]
+pub struct BenchmarkApi {
+    pub name: String,
+    /// Average and 1% low frames a second; `None` when it didn't run.
+    pub frames: Option<(u32, u32)>,
+    /// Percent more frames than the API in use, 0 within the noise; `None` for that one.
+    pub faster: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +111,26 @@ pub fn change_name(key: &str, value: &str) -> String {
         "graphicsApi" => within("Use %s (restart to apply)"),
         other => other.to_owned(),
     }
+}
+
+fn api_line(api: &BenchmarkApi) -> String {
+    let Some((average, low)) = api.frames else {
+        return lang::get("Didn't run on this computer");
+    };
+    let frames = lang::tr(
+        "%s FPS | %s 1%% FPS",
+        &[&average.to_string(), &low.to_string()],
+    );
+    let Some(faster) = api.faster else {
+        return frames;
+    };
+    let percent = faster.unsigned_abs().to_string();
+    let compared = match faster.signum() {
+        0 => lang::get("about the same"),
+        1 => lang::tr("%s%% faster", &[&percent]),
+        _ => lang::tr("%s%% slower", &[&percent]),
+    };
+    format!("{frames} ({compared})")
 }
 
 const GREEN: u32 = crate::menu_style::hud_colour(0x55ff55, 255);
@@ -139,7 +175,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             "graphics-benchmark-start",
         )
         .about(lang::get(
-            "Tests in this window for a few minutes. These settings are never changed.",
+            "Measures in this window. These settings are never changed.",
         ))
         .live(view.can_start);
         let back = button(BenchmarkAction::Back, "Back", "graphics-benchmark-back");
@@ -161,7 +197,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             "graphics-benchmark-run",
         )
         .about(lang::get(
-            "First shows the settings you choose. The benchmark then finds which extra settings help.",
+            "First shows the settings you choose, then measures your FPS with them.",
         ))
     } else {
         button(
@@ -181,6 +217,18 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             run,
         ],
     }];
+    if view.can_test_settings {
+        groups[0].rows.push(
+            button(
+                BenchmarkAction::TestSettings,
+                "Test other graphic settings",
+                "graphics-benchmark-settings",
+            )
+            .about(lang::get(
+                "Finds which extra settings make the game faster. Takes a few minutes.",
+            )),
+        );
+    }
     if view.can_test_apis {
         groups[0].rows.push(
             button(
@@ -223,6 +271,20 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
                 line(1, "Held back by", limit),
                 line(2, "Stutters", summary.stutters.to_string()),
             ],
+        });
+    }
+    if !view.apis.is_empty() {
+        let rows = view.apis.iter().enumerate().map(|(i, api)| {
+            let name = if i == 0 {
+                lang::tr("%s (in use)", &[&api.name])
+            } else {
+                api.name.clone()
+            };
+            Row::new(item(BenchmarkRow::Api(i)), name, Value::Read(api_line(api)))
+        });
+        groups.push(Group {
+            name: "Graphics APIs",
+            rows: rows.collect(),
         });
     }
     let mut rows = Vec::new();
@@ -275,6 +337,41 @@ fn page(groups: Vec<Group<Item>>) -> Sheet<Page, Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_measured_api_has_a_line_against_the_one_in_use() {
+        let api = |name: &str, frames, faster| BenchmarkApi {
+            name: name.into(),
+            frames,
+            faster,
+        };
+        let view = Arc::new(BenchmarkView {
+            apis: vec![
+                api("Vulkan", Some((200, 100)), None),
+                api("OpenGL", Some((150, 90)), Some(-25)),
+                api("DirectX 12", None, None),
+            ],
+            ..BenchmarkView::default()
+        });
+        let sheet = sheet(&view, None);
+        let lines: Vec<_> = sheet
+            .groups
+            .last()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|r| (r.name.clone(), r.value.clone()))
+            .collect();
+        let line = |name: &str, value: &str| (name.to_owned(), Value::Read(value.into()));
+        assert_eq!(
+            lines,
+            [
+                line("Vulkan (in use)", "200 FPS | 100 1% FPS"),
+                line("OpenGL", "150 FPS | 90 1% FPS (25% slower)"),
+                line("DirectX 12", "Didn't run on this computer"),
+            ]
+        );
+    }
 
     #[test]
     fn a_suggestion_is_a_switch_with_its_gain_and_a_comparison_only_with_pictures() {

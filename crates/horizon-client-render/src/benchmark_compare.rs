@@ -11,17 +11,95 @@ use crate::{
 };
 
 /// The closest a picture zooms in.
-const MAX_ZOOM: f32 = 8.0;
+const MAX_ZOOM: f32 = 16.0;
 /// How much one notch of the wheel zooms.
 const ZOOM_STEP: f32 = 1.25;
 /// How far a Left or Right press moves the line.
 const STEP: f32 = 0.05;
 
+/// A picture and its halvings, so any part of it can be drawn at the screen's size without
+/// shimmering, however much finer than the screen it is.
+pub struct Picture {
+    /// Sizes and RGBA pixels, the whole picture first.
+    levels: Vec<([u32; 2], Vec<u8>)>,
+}
+
+impl Picture {
+    pub fn new(size: [u32; 2], rgba: Vec<u8>) -> Self {
+        let mut levels = vec![(size, rgba)];
+        while let Some(([w, h], pixels)) = levels.last()
+            && *w >= 2
+            && *h >= 2
+        {
+            let (w, h) = (*w as usize, *h as usize);
+            let mut half = Vec::with_capacity(w / 2 * (h / 2) * 4);
+            for y in 0..h / 2 {
+                for x in 0..w / 2 {
+                    let at = (y * 2 * w + x * 2) * 4;
+                    for i in 0..4 {
+                        let sum = [at, at + 4, at + w * 4, at + w * 4 + 4]
+                            .iter()
+                            .map(|&p| u16::from(pixels[p + i]))
+                            .sum::<u16>();
+                        half.push(((sum + 2) / 4) as u8);
+                    }
+                }
+            }
+            levels.push(([w as u32 / 2, h as u32 / 2], half));
+        }
+        Self { levels }
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.levels[0].0
+    }
+
+    /// The part from `origin`, in fractions of the picture, `1 / zoom` of it across and down,
+    /// as `out` pixels.
+    fn part(&self, origin: [f32; 2], zoom: f32, out: [u32; 2]) -> Vec<u8> {
+        // The coarsest level that still has a pixel for each one drawn.
+        let ([w, h], pixels) = self
+            .levels
+            .iter()
+            .rev()
+            .find(|(size, _)| size[0] as f32 / zoom >= out[0] as f32)
+            .unwrap_or(&self.levels[0]);
+        let (w, h) = (*w as usize, *h as usize);
+        // Each drawn pixel's two source columns or rows and how far it is between them.
+        let taps = |count: u32, side: usize, from: f32| -> Vec<(usize, usize, f32)> {
+            (0..count)
+                .map(|i| {
+                    let at = (from + (i as f32 + 0.5) / count as f32 / zoom) * side as f32 - 0.5;
+                    let at = at.clamp(0.0, (side - 1) as f32);
+                    let low = at as usize;
+                    (low, (low + 1).min(side - 1), at - low as f32)
+                })
+                .collect()
+        };
+        let columns = taps(out[0], w, origin[0]);
+        let mut part = Vec::with_capacity(out[0] as usize * out[1] as usize * 4);
+        for (top, bottom, down) in taps(out[1], h, origin[1]) {
+            for &(left, right, across) in &columns {
+                for i in 0..4 {
+                    let at = |x: usize, y: usize| f32::from(pixels[(y * w + x) * 4 + i]);
+                    let upper = at(left, top) + (at(right, top) - at(left, top)) * across;
+                    let lower = at(left, bottom) + (at(right, bottom) - at(left, bottom)) * across;
+                    part.push((upper + (lower - upper) * down + 0.5) as u8);
+                }
+            }
+        }
+        part
+    }
+}
+
 pub struct Compare {
-    /// The dynamic textures holding the pictures, without and with the change.
+    /// The dynamic textures holding the shown part of each picture, without and with the change.
     pub textures: [u32; 2],
-    /// The pictures' size in pixels.
+    /// The textures' size in pixels.
     pub size: [u32; 2],
+    pictures: [Picture; 2],
+    /// The zoom and origin the textures were last filled for.
+    filled: Option<(f32, [f32; 2])>,
     pub title: String,
     pub split: f32,
     pub dragging: bool,
@@ -38,16 +116,26 @@ struct Layout {
 }
 
 impl Compare {
-    pub fn new(textures: [u32; 2], size: [u32; 2], title: String) -> Self {
+    /// `textures` must be `size` pixels; [`Self::refill`] says what goes in them.
+    pub fn new(pictures: [Picture; 2], textures: [u32; 2], size: [u32; 2], title: String) -> Self {
         Self {
             textures,
             size,
+            pictures,
+            filled: None,
             title,
             split: 0.5,
             dragging: false,
             zoom: 1.0,
             origin: [0.0; 2],
         }
+    }
+
+    /// The textures' new pixels, when the shown part has changed.
+    pub fn refill(&mut self) -> Option<[Vec<u8>; 2]> {
+        let now = (self.zoom, self.origin);
+        (self.filled.replace(now) != Some(now))
+            .then(|| [0, 1].map(|i| self.pictures[i].part(self.origin, self.zoom, self.size)))
     }
 
     fn layout(&self, (w, h): (f32, f32)) -> Layout {
@@ -90,15 +178,8 @@ impl Compare {
         ] {
             let (left, right) = (x + iw * from, x + iw * to);
             let corners = [[left, y], [right, y], [right, y + ih], [left, y + ih]];
-            let [u0, v0] = self.origin;
-            let span = 1.0 / self.zoom;
-            let (u_left, u_right) = (u0 + from * span, u0 + to * span);
-            let uvs = [
-                [u_left, v0],
-                [u_right, v0],
-                [u_right, v0 + span],
-                [u_left, v0 + span],
-            ];
+            // The textures hold just the shown part.
+            let uvs = [[from, 0.0], [to, 0.0], [to, 1.0], [from, 1.0]];
             let start = batch.vertices.len();
             for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
                 batch.textured_triangle(
@@ -200,9 +281,24 @@ fn over(cursor: (f32, f32), (x, y, w): (f32, f32, f32)) -> bool {
 mod tests {
     use super::*;
 
+    fn compare() -> Compare {
+        let picture = || Picture::new([16, 9], vec![0; 16 * 9 * 4]);
+        Compare::new([picture(), picture()], [1, 2], [16, 9], String::new())
+    }
+
+    #[test]
+    fn a_zoomed_part_shows_the_fine_pixels_and_the_whole_their_mean() {
+        // Four by four: columns alternate black and white.
+        let pixels = (0..16).flat_map(|i| [if i % 2 == 0 { 0 } else { 255 }; 4]);
+        let picture = Picture::new([4, 4], pixels.collect());
+        assert_eq!(picture.part([0.0; 2], 1.0, [2, 2]), [128; 16]);
+        let part = picture.part([0.0; 2], 2.0, [2, 2]);
+        assert_eq!((&part[..4], &part[4..8]), (&[0; 4][..], &[255; 4][..]));
+    }
+
     #[test]
     fn dragging_across_the_picture_moves_the_line_and_done_closes() {
-        let mut compare = Compare::new([1, 2], [1280, 720], String::new());
+        let mut compare = compare();
         let size = (320.0, 246.0);
         // The picture is 320 by 180, from y 18.
         assert!(!compare.click((80.0, 100.0), size, false));
@@ -214,7 +310,7 @@ mod tests {
 
     #[test]
     fn the_wheel_zooms_about_the_pointer_and_back_out_to_the_whole_picture() {
-        let mut compare = Compare::new([1, 2], [1280, 720], String::new());
+        let mut compare = compare();
         let size = (320.0, 246.0);
         // A quarter across and halfway down: that spot of the picture stays under the pointer.
         compare.scroll((80.0, 108.0), size, 3.0);
