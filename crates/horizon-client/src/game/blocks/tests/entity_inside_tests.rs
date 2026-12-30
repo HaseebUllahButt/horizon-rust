@@ -163,7 +163,7 @@ fn a_vetoed_plate_retries_while_the_player_stands_on_it() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let plate = registry
                 .default_state("minecraft:stone_pressure_plate")
@@ -177,7 +177,12 @@ fn a_vetoed_plate_retries_while_the_player_stands_on_it() {
             game.tick_blocks().unwrap();
             assert_eq!(game.world.block(8, 80, 8), plate);
             game.tick_blocks().unwrap();
-            let pressed = registry.state(game.world.block(8, 80, 8)).unwrap();
+            let pressed = game
+                .pack
+                .assets
+                .registry
+                .state(game.world.block(8, 80, 8))
+                .unwrap();
             assert_eq!(pressed.properties.get("powered").unwrap(), "true");
         });
     });

@@ -37,7 +37,7 @@ fn a_protected_splash_is_consumed_without_dousing_fire_or_leaving_a_cloud() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let fire = registry.default_state("minecraft:fire").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
