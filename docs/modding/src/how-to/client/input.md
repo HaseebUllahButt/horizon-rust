@@ -103,6 +103,24 @@ containers, prompts and other screens exclude it. The order changes no key
 mapping or controller toggle. While a screen is open it keeps all physical
 input, and `client_click_input` stays inactive.
 
+## Reading or changing movement keys without taking over sprint
+
+A `movement_input` listener takes over sprint: a final `sprint == false` holds it off, so even a
+listener that only reads the keys stops double-tap sprint. Listen to `movement_input_v2` instead
+when you don't mean to decide sprinting. Its `sprint` is the sprint key, which the game reads as
+vanilla does, and `hold_sprint_off` (false to start with) stops sprinting for the tick.
+
+```rust,ignore
+// Jump whenever the player walks forward on the ground; sprint is left alone.
+fn movement_input_v2(&self, host: &dyn ClientHost, event: &mut MovementInputV2Event) {
+    if event.forward_key && self.auto_jump(host) {
+        event.jump = true;
+    }
+}
+```
+
+`auto_jump` stands for the mod's own test.
+
 ## Shaping gameplay controller sticks (native)
 
 Use `Hooks::controller_move` and `Hooks::controller_look` to replace a native mod's raw stick
