@@ -6,7 +6,7 @@
 //! download is checked against that chain. They go to `.horizon/mojang/` in the server folder, laid out as
 //! the official launcher's folder, and are deleted once the game files are prepared.
 
-use crate::{import_resources, init};
+use crate::{engine, import_resources, init, process};
 use horizon_platform::java_properties::now_millis;
 use horizon_platform::prepare::java;
 use horizon_platform::server_files::eula;
@@ -16,7 +16,6 @@ use sha1::{Digest, Sha1};
 use std::{
     io::Read,
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
@@ -56,6 +55,8 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
 
     let (preparer, root) = preparer()?;
     let output = import_resources::destination(dir);
+    // Held to the end: another `prepare` must not delete the downloads this one is still using.
+    let _lock = hold_lock(dir)?;
     if prepared(&preparer, &root, &output) {
         println!("The game files in {} are ready.", output.display());
         return Ok(());
@@ -69,6 +70,7 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
         manifest_sha1: text(game, "manifest_sha1")?,
     };
     let cache = dir.join(".horizon/mojang");
+    keep_apart(&cache, &output)?;
     let agent = ureq::AgentBuilder::new()
         .https_only(true)
         .user_agent("horizon-server")
@@ -100,7 +102,7 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
     }
 
     println!("Preparing the game files (a few minutes)...");
-    let status = Command::new(&preparer)
+    let status = process::command(&preparer)
         .arg("--prepare")
         .arg("--root")
         .arg(&root)
@@ -168,6 +170,38 @@ fn accept_eula(dir: &Path, accept: bool) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// One `prepare` at a time in a server folder, from the readiness check to deleting the downloads.
+fn hold_lock(dir: &Path) -> Result<std::fs::File, String> {
+    // Beside the downloads, not in them: they are deleted while it is held.
+    let path = dir.join(".horizon/mojang.lock");
+    let error = |e: std::io::Error| format!("{}: {e}", path.display());
+    std::fs::create_dir_all(dir.join(".horizon")).map_err(error)?;
+    let file = std::fs::File::create(&path).map_err(error)?;
+    if file.try_lock().is_err() {
+        println!("Waiting for another horizon-server to finish preparing...");
+        file.lock().map_err(error)?;
+    }
+    Ok(file)
+}
+
+/// Refuses game files inside the download folder, which is deleted once they are prepared.
+fn keep_apart(cache: &Path, output: &Path) -> Result<(), String> {
+    // Created, so links and `..` are followed to where the folders really are.
+    let real = |path: &Path| {
+        std::fs::create_dir_all(path)
+            .and_then(|()| dunce::canonicalize(path))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    if real(output)?.starts_with(real(cache)?) {
+        return Err(format!(
+            "[engine] resources ({}) is inside {}, which is deleted after preparing: choose another folder",
+            output.display(),
+            cache.display()
+        ));
+    }
+    Ok(())
+}
+
 /// `horizon-prepare` beside this program, and the folder above it that holds research-lock.json.
 fn preparer() -> Result<(PathBuf, PathBuf), String> {
     let exe = std::env::current_exe()
@@ -187,9 +221,9 @@ fn preparer() -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
-/// Whether `output` already holds what this release prepares. Sounds don't count: a server plays none.
+/// Whether `output` holds what this release prepares and the server can start on it.
 fn prepared(preparer: &Path, root: &Path, output: &Path) -> bool {
-    Command::new(preparer)
+    process::command(preparer)
         .arg("--check")
         .arg("--root")
         .arg(root)
@@ -197,15 +231,25 @@ fn prepared(preparer: &Path, root: &Path, output: &Path) -> bool {
         .arg(output)
         .output()
         .is_ok_and(|done| {
-            done.status.success() || only_sounds_missing(&String::from_utf8_lossy(&done.stdout))
+            let gaps = String::from_utf8_lossy(&done.stdout);
+            usable(output, done.status.success(), &gaps)
         })
 }
 
-fn only_sounds_missing(gaps: &str) -> bool {
+/// `--check` compares versions but reads none of the derived files, so the server's own start check does that.
+/// What it lacks that only a client draws or plays doesn't count.
+fn usable(output: &Path, complete: bool, gaps: &str) -> bool {
+    (complete || only_client_extras_missing(gaps)) && engine::check_prepared(output).is_ok()
+}
+
+fn only_client_extras_missing(gaps: &str) -> bool {
+    const EXTRAS: [&str; 5] = ["packs", "panorama", "fonts", "languages", "sounds"];
     !gaps.trim().is_empty()
-        && gaps
-            .lines()
-            .all(|gap| gap.trim_end().ends_with("horizon-prepare sounds"))
+        && gaps.lines().all(|gap| {
+            gap.trim_end()
+                .rsplit_once("horizon-prepare ")
+                .is_some_and(|(_, command)| EXTRAS.contains(&command))
+        })
 }
 
 /// The version file, both jars, this system's libraries and every asset but the sounds, into `cache`.
@@ -517,14 +561,46 @@ mod tests {
     }
 
     #[test]
-    fn only_missing_sounds_leave_the_files_ready() {
-        assert!(only_sounds_missing(
-            "the sounds missing: horizon-prepare sounds\n"
-        ));
-        assert!(!only_sounds_missing(""));
-        assert!(!only_sounds_missing(
-            "the sounds missing: horizon-prepare sounds\nthe languages missing: horizon-prepare languages\n"
-        ));
+    fn a_folder_the_server_can_start_on_is_not_prepared_again() {
+        let out = scratch("usable");
+        for name in [
+            "facts.json",
+            "block-tags.json",
+            "registries.json",
+            "commands.json",
+            "assets/minecraft/font/default.json",
+            "assets/minecraft/textures/a.png",
+        ] {
+            let path = out.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{}").unwrap();
+        }
+        std::fs::write(out.join("horizon-resources.json"), "{}").unwrap();
+
+        let client_only = "the title panorama missing: horizon-prepare panorama\n\
+                           the sounds missing: horizon-prepare sounds\n";
+        assert!(usable(&out, false, client_only));
+        assert!(usable(&out, true, ""));
+        // A failed check that names no gap, or an outdated folder.
+        assert!(!usable(&out, false, ""));
+        let outdated =
+            "made by output version 1, this preparer makes 2: horizon-prepare --prepare\n";
+        assert!(!usable(&out, false, &format!("{client_only}{outdated}")));
+        // `--check` passes without reading the derived files.
+        std::fs::remove_file(out.join("registries.json")).unwrap();
+        assert!(!usable(&out, true, ""));
+        std::fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn game_files_are_never_prepared_into_the_downloads() {
+        let dir = scratch("apart");
+        let cache = dir.join(".horizon/mojang");
+        assert!(keep_apart(&cache, &cache).is_err());
+        assert!(keep_apart(&cache, &cache.join("prepared")).is_err());
+        assert!(keep_apart(&cache, &dir.join("resources/../.horizon/mojang/x")).is_err());
+        keep_apart(&cache, &dir.join("resources")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

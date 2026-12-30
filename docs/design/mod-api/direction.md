@@ -47,8 +47,10 @@ These keep the next published mistakes away. The surface gate (`tools/ci/surface
 a pull request adds. It goes by names, so it can miss one; an exception needs a reason under `[allowed_new]` in
 `tools/ci/surface.toml`.
 
-- **Anything new** does what a mod can't already do another way without problems. No mod has to need it yet, but the
-  pull request gives an example of what one could use it for.
+- **Anything new** does what a mod can't already do another way without problems. The pull request names the closest
+  thing we already have, what is missing there, and a concrete example of a mod that would use it.
+- **A callback that runs all the time, a call that changes the world, or a new subsystem** also names a published mod,
+  or a person building one, that will use it, or the design decision that asks for it. What we publish stays.
 - **A new struct** is `#[non_exhaustive]` with a constructor ([struct kinds](struct-kinds.md)).
 - **A new hook** carries `EntityRef`, `LivingRef` or `PlayerRef`, never a raw entity id or UUID.
 - **A new call** refuses with an error type of its own, never with a `String`.
@@ -120,6 +122,7 @@ and [Parts](../../modding/src/concepts/parts.md).
 | New attribute types | `declare_attribute` | Startup declarations on the sides that load the mod | When the attribute catalog grows, before entity attribute rows resolve. The mod attributes append after the vanilla ones, sorted by mod id then attribute id — the network id order on every side running the same mods. |
 | Game rules and categories | `game_rule_bool`, `game_rule_category` | Startup, before the game validates and installs the rule schema | When the game uses the installed schema to load rule values and build the rule UI. |
 | Dimension, chunk generation, biome source and density function code, structure types, ticket controllers | `register_dimension`, `register_chunk_generator`, `register_biome_source`, `register_density_function_type`, `register_structure_type`, `register_ticket_controller` | Startup declarations, consumed by world setup and generation | When the world resolves its dimension, structure or ticket registrations; a density function type when density JSON naming it loads. |
+| [Template pool elements](../../modding/src/how-to/world/structure-types.md#generating-from-template-pools) | `register_pool_element_type` | Startup registration, world generation workers | When a template pool or a saved jigsaw piece names its element type. |
 | Random-spread structure candidates | `register_structure_candidate_selector` | Native startup, logical server generation and locate | When a level stem opts a particular structure set into the selector. |
 | Controls bindings | `Registrar::register_key_mapping` | Startup registration, client consumer | When the client installs the bindings in Controls and restores saved bindings. |
 | Component tooltips | `Registrar::register_tooltip_appender` | Startup registration, client consumer | The item tooltip builder uses the callback for the registered component and placement. |
