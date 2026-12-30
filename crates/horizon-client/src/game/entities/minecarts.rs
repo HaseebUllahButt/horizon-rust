@@ -11,6 +11,9 @@ mod dismount_tests;
 #[path = "minecarts/lifetime_tests.rs"]
 mod lifetime_tests;
 #[cfg(test)]
+#[path = "minecarts/passenger_tick_tests.rs"]
+mod passenger_tick_tests;
+#[cfg(test)]
 #[path = "minecarts/push_walk_tests.rs"]
 mod push_walk_tests;
 #[path = "minecarts/save_lending.rs"]
@@ -1491,6 +1494,7 @@ impl Game<'_> {
                     self.break_leash(mob, true, false);
                     self.note_started_riding(id);
                     self.vehicle_picked_up();
+                    self.note_vehicle_picked_up_mob(mob, id);
                 }
                 continue;
             }
@@ -1562,6 +1566,7 @@ impl Game<'_> {
                 self.break_leash(mob, true, false);
                 self.note_started_riding(c.id);
                 self.vehicle_picked_up();
+                self.note_vehicle_picked_up_mob(mob, c.id);
             }
         }
         if !horizontal_collision && !vertical_collision {
@@ -1747,7 +1752,7 @@ impl Game<'_> {
     /// fallible entry point to propagate errors from intervening level events.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "native mods may tick this vehicle type directly")
+        allow(dead_code, reason = "native mods may tick this vehicle type directly")
     )]
     pub(super) fn tick_carts(&mut self) {
         self.tick_ordered_carts().unwrap();
@@ -1791,6 +1796,7 @@ impl Game<'_> {
             joins,
             super::ordered_tick::Batch::Tridents,
             &mut CartPass::default(),
+            false,
         )
     }
 
@@ -1800,7 +1806,8 @@ impl Game<'_> {
         pass: &mut CartPass,
     ) -> horizon_client::Result<()> {
         self.vehicles_ticking(true);
-        let result = self.tick_cart_joins(joins, super::ordered_tick::Batch::Projectiles, pass);
+        let result =
+            self.tick_cart_joins(joins, super::ordered_tick::Batch::Projectiles, pass, true);
         self.vehicles_ticking(false);
         horizon_threads::work::clear_work();
         result
@@ -1813,6 +1820,7 @@ impl Game<'_> {
         joins: Vec<JoinSeq>,
         next: super::ordered_tick::Batch,
         pass: &mut CartPass,
+        deferred: bool,
     ) -> horizon_client::Result<()> {
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
@@ -1823,7 +1831,7 @@ impl Game<'_> {
             .unwrap_or_else(|| self.native_tick_round());
         // A server player's minecart moves with its rider (lan_vehicles.rs).
         // Only the loop over the carts asks who rides one: with no cart, nobody.
-        let ridden = if self.carts.is_empty() {
+        let mut ridden = if self.carts.is_empty() {
             Vec::new()
         } else {
             self.guest_vehicles()
@@ -1844,6 +1852,7 @@ impl Game<'_> {
                 if self.carts.stamp() != stamp {
                     index.forget_carts();
                 }
+                ridden = self.guest_vehicles();
                 let Some(slot) = self.carts.locate_hinted(join, i) else {
                     continue;
                 };
@@ -1855,12 +1864,41 @@ impl Game<'_> {
             }
             hint = i + 1;
             let p = self.carts[i].position;
-            let (bx, bz) = (
+            let (mut bx, mut bz) = (
                 horizon_core::jmath::floor_i32(p.x),
                 horizon_core::jmath::floor_i32(p.z),
             );
             if Some(id) == self.riding || ridden.contains(&id) || !ticking(bx, bz) {
                 continue;
+            }
+            if !deferred
+                && self.carts[i].kind == CartKind::Rideable
+                && !self.cart_is_vehicle(id)
+                && self.pre_tick_mobs_before_vehicle(
+                    id,
+                    self.carts[i].join,
+                    self.carts[i]
+                        .bounds()
+                        .expand_towards(self.carts[i].velocity)
+                        .inflate(Vec3::new(3.0, 2.0, 3.0)),
+                    super::creatures::PickupVehicle::Cart,
+                )?
+            {
+                index.forget_carts();
+                ridden = self.guest_vehicles();
+                let Some(slot) = self.carts.locate_hinted(join, i) else {
+                    continue;
+                };
+                i = slot;
+                hint = i + 1;
+                let p = self.carts[i].position;
+                (bx, bz) = (
+                    horizon_core::jmath::floor_i32(p.x),
+                    horizon_core::jmath::floor_i32(p.z),
+                );
+                if Some(id) == self.riding || ridden.contains(&id) || !ticking(bx, bz) {
+                    continue;
+                }
             }
             // Before the mods hear of the tick: a velocity they set in it counts.
             self.rest_riding_cart(i);
@@ -1891,6 +1929,12 @@ impl Game<'_> {
             }
             // After the ticked cart is stored: a mod reads and changes the cart as it is now.
             self.native_tick_post_one(&round, id, kind);
+            if deferred && !self.creatures.deferred_boarded_passengers.is_empty() {
+                let boarded = std::mem::take(&mut self.creatures.deferred_boarded_passengers);
+                self.tick_deferred_cart_passengers(boarded)?;
+                index.forget_carts();
+                ridden = self.guest_vehicles();
+            }
         }
         horizon_threads::work::clear_work();
         // On the server for every cart, the ridden ones too.
