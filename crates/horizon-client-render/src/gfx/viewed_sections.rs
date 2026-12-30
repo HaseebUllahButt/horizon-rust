@@ -113,9 +113,9 @@ impl Mesh {
         // The compact layout preserves greedy quads' repeated UVs. The same record bases
         // as SectionGpu::solid_base, starting at slot zero of the section's own buffer.
         let (solid, solid_base) = if pulled.is_some()
-            && renderer.packed_quads
-            && !mesh.packed.is_empty()
-            && (!mesh.narrow || renderer.narrow_quads)
+            && renderer
+                .terrain_encoding
+                .record_uploads(mesh, renderer.pack_needs_solid_sources())[0]
         {
             let base = if mesh.narrow {
                 narrow::NARROW_BASE
