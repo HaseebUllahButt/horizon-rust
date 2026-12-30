@@ -54,7 +54,7 @@ fn two_guests(game: &mut super::Game<'_>) -> (mpsc::Receiver<Out>, mpsc::Receive
         seed: 0,
         max_players: 3,
         integrated: true,
-        levels: game.level_shapes,
+        levels: game.level_shapes.clone(),
         level_seeds: game.levels.runtime.seeds(),
     };
     let settings = super::lan::LanSettings {
@@ -889,6 +889,7 @@ fn a_hidden_roster_whisper_sends_no_incoming_line() {
                 },
                 latency: Arc::new(AtomicI32::new(0)),
                 permission: 0,
+                debug_subscriptions: Vec::new(),
                 chat_visibility: 0,
                 scoreboard: None,
                 place: None,

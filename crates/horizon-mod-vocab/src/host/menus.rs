@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 /// The server host's methods of the `menus` area, implemented by the game and reached through [`ServerHost`].
 #[horizon_mod_api_macros::host_area]
@@ -65,6 +64,15 @@ pub trait MenusServerHost {
     /// a player who isn't here.
     #[access(WorldOnly)]
     fn menu(&self, uuid: u128, window: i32) -> Option<MenuRef>;
+    /// Side: server.
+    /// Read the final slots of the native menu this `menu_closed` callback names.
+    /// Use its `uuid` and `window` even if the player has already left. Outside that
+    /// callback or for another pair the result is `None`. Only the menu's own slots
+    /// are included, in order, with `None` for empty ones. The player's inventory,
+    /// cursor and counts drawn over icons are excluded. This is a read-only snapshot.
+    /// Reading it again never moves a stack or looks up a replacement menu.
+    #[access(WorldOnly)]
+    fn closed_menu_contents(&self, uuid: u128, window: i32) -> Option<Vec<Option<ItemStack>>>;
     /// Side: server.
     /// Closes the player's native menu (a `menu_closed` follows).
     #[access(WorldOnly)]

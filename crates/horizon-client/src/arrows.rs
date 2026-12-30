@@ -199,7 +199,11 @@ pub enum BlockReaction {
     PutOut,
 }
 /// `onProjectileHit` of the blocks a burning projectile lights, before `Projectile.mayInteract`.
-pub fn burning_reaction(registry: &BlockRegistry, state: BlockStateId) -> Option<BlockReaction> {
+pub fn burning_reaction(
+    registry: &BlockRegistry,
+    facts: &BlockFacts,
+    state: BlockStateId,
+) -> Option<BlockReaction> {
     let block = registry.state(state)?;
     let flag = |key: &str| block.properties.get(key).is_some_and(|v| &**v == "true");
     let lit = || {
@@ -214,7 +218,7 @@ pub fn burning_reaction(registry: &BlockRegistry, state: BlockStateId) -> Option
         "minecraft:campfire" | "minecraft:soul_campfire" if unlit => {
             lit().map(BlockReaction::Light)
         }
-        name if unlit && (name.ends_with("candle") || name.ends_with("candle_cake")) => {
+        _ if unlit && facts.get(state).has_class("AbstractCandleBlock") => {
             lit().map(BlockReaction::LightCandle)
         }
         _ => None,
@@ -1082,6 +1086,9 @@ impl Ticker<'_, '_, '_, '_> {
                     color,
                 });
                 self.st.pickup_item = crate::items::ItemStack::new("minecraft:arrow", 1);
+                if let ProjectileKind::Arrow { effect, .. } = &mut self.p.kind {
+                    *effect = None;
+                }
             }
             return Hit::None;
         }
@@ -1158,7 +1165,27 @@ impl Ticker<'_, '_, '_, '_> {
         }
         if physics && !self.st.in_ground {
             // Entity.applyGravity: AbstractArrow.getDefaultGravity, none with NoGravity.
-            self.add_velocity(-self.p.get_gravity());
+            let gravity = self.p.get_gravity();
+            if !self.trident()
+                && let Some(delta) = crate::entity_rules::gravity_override(
+                    self.scene.loop_context,
+                    self.p.id,
+                    || {
+                        // While ticking, the arrow state is here, outside the projectile.
+                        if self.st.is_spectral_type() {
+                            "minecraft:spectral_arrow"
+                        } else {
+                            self.p.entity_type()
+                        }
+                    },
+                    self.p.position,
+                    gravity,
+                )
+            {
+                self.p.velocity = self.p.velocity.add_vector(delta);
+            } else {
+                self.add_velocity(-gravity);
+            }
         }
         // Projectile.tick, then Entity.baseTick's fluid and fire phases.
         if !self.st.has_been_shot {
@@ -1290,7 +1317,7 @@ impl Ticker<'_, '_, '_, '_> {
             // AbstractArrow.onHitEntity: past pierce level + 1 entities the
             // arrow is discarded before it hurts the next one.
             if (self.st.pierce as i8) > 0 {
-                self.st.pierced_and_killed.get_or_insert_with(Vec::new);
+                self.st.pierced_and_killed.get_or_insert_default();
                 if self.st.pierced.len() > usize::from(self.st.pierce) {
                     self.st.removed = true;
                     return Hit::None;
@@ -1498,10 +1525,12 @@ impl Ticker<'_, '_, '_, '_> {
     }
     /// `onProjectileHit` of the blocks a burning projectile lights.
     fn block_reaction(&self, state: BlockStateId) -> Option<BlockReaction> {
-        burning_reaction(self.scene.registry, state).filter(|reaction| match reaction {
-            BlockReaction::PrimeTnt => self.may_interact() && self.scene.tnt_explodes,
-            BlockReaction::Light(_) | BlockReaction::PutOut => self.may_interact(),
-            BlockReaction::LightCandle(_) => true,
+        burning_reaction(self.scene.registry, self.scene.facts, state).filter(|reaction| {
+            match reaction {
+                BlockReaction::PrimeTnt => self.may_interact() && self.scene.tnt_explodes,
+                BlockReaction::Light(_) | BlockReaction::PutOut => self.may_interact(),
+                BlockReaction::LightCandle(_) => true,
+            }
         })
     }
     /// `Entity.applyEffectsFromBlocks`: the sweep keeps the arrow's

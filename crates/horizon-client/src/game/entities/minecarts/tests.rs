@@ -697,6 +697,39 @@ fn a_cart_picks_up_a_shulker_but_not_a_dead_one() {
     assert!(can_ride_cart(Species::Shulker, 0));
 }
 
+/// Both cart behaviours offer a shulker a seat despite its empty push method.
+/// A declared is_pushable=false keeps it out of that query too.
+#[test]
+#[ignore = "daily"]
+fn content_shulkers_can_refuse_cart_pickup() {
+    use horizon_client::mobs::Mob;
+    use std::sync::Arc;
+    for new_physics in [false, true] {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let at = Vec3::new(8.0, 64.0, 8.0);
+            let mut cart = Minecart::new(1, CartKind::Rideable, at);
+            cart.velocity.x = 0.2;
+            game.carts.push(cart.clone());
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:shulker")
+                .unwrap()
+                .clone();
+            game.mobs.push(Mob::new(2, kind, at, 0.0));
+            for (answer, mount) in [(Some(false), None), (None, Some(1))] {
+                Arc::make_mut(&mut game.mobs[0].kind).flags.is_pushable = answer;
+                if new_physics {
+                    game.new_cart_push_and_pickup(&mut cart, false, false);
+                } else {
+                    game.pickup_from_cart(0, &mut CartIndex::default());
+                }
+                assert_eq!(game.mobs[0].extra.mount, mount, "new physics {new_physics}");
+            }
+        });
+    }
+}
+
 /// A shulker already riding a boat is no pickup candidate and `Shulker.push` is a no-op.
 #[test]
 fn a_mounted_shulker_does_not_push_a_cart() {
@@ -996,6 +1029,38 @@ fn a_used_minecart_item_places_the_type_its_entity_data_names() {
             let kinds: Vec<CartKind> = game.carts.iter().map(|c| c.kind).collect();
             assert_eq!(kinds, Vec::from_iter(expected), "{item} {key}");
             game.carts.clear();
+        }
+    });
+}
+
+/// `MinecartItem.useOn` on a block outside `BlockTags.RAILS` is FAIL: it makes no cart and ends
+/// the click, so `Minecraft.startUseItem` never comes to the off hand.
+#[test]
+#[ignore = "daily"]
+fn a_minecart_item_used_off_a_rail_fails() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let registry = &game.pack.assets.registry;
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        game.world.set(8, 64, 8, stone).unwrap();
+        let hit = crate::game::Hit {
+            pos: [8, 64, 8],
+            face: [0, 1, 0],
+            point: [8.5, 65.0, 8.5],
+            inside: false,
+        };
+        for (item, ends) in [
+            ("minecraft:minecart", true),
+            ("minecraft:chest_minecart", true),
+            ("minecraft:stick", false),
+        ] {
+            game.use_failed = false;
+            let ended = game.place_minecart(&hit, &ItemStack::new(item, 1));
+            assert_eq!([ended, game.use_failed], [ends; 2], "{item}");
+            assert!(game.carts.is_empty(), "{item}");
         }
     });
 }

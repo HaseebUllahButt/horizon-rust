@@ -469,6 +469,16 @@ pub(super) struct LevelPlayer {
     pub(super) spectator: bool,
 }
 impl LevelPlayer {
+    pub(super) fn guest(g: &horizon_client::lan::guest::Guest) -> Self {
+        Self {
+            uuid: g.uuid,
+            position: Vec3::new(g.position[0], g.position[1], g.position[2]),
+            bounds: super::lan_mobs::guest_bounds(g),
+            alive: !g.dead,
+            creative: g.creative(),
+            spectator: g.spectator(),
+        }
+    }
     fn distance_sqr(&self, x: f64, y: f64, z: f64) -> f64 {
         (self.position.x - x).powi(2)
             + (self.position.y - y).powi(2)
@@ -1536,7 +1546,7 @@ impl horizon_client::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
             .bool_at(horizon_client::gamerules::vanilla::SPAWNER_BLOCKS_WORK)
     }
     fn entity_exists(&self, id: &str) -> bool {
-        self.game.res.mob_types().contains_key(id) || self.game.entity_type_exists(id)
+        self.game.res.mob_types().contains_key(id) || self.game.exported_entity_type_exists(id)
     }
     fn entity_dimensions(&self, id: &str) -> Option<[f32; 2]> {
         self.game.registered_entity_dimensions(id)
@@ -1683,7 +1693,10 @@ impl<'a> Game<'a> {
         let players: LazyList<'_, LevelPlayer> =
             std::cell::LazyCell::new(Box::new(move || self.level_players()));
         let nearest: LazyList<'_, [f64; 3]> = std::cell::LazyCell::new(Box::new(move || {
+            // Natural spawning's exclusion radius follows its anchors. The general
+            // player list above is also used by trial spawners and stays real-only.
             self.level_players_iter()
+                .chain(self.fake_level_players(|p| p.natural_spawning))
                 .filter(|p| !p.spectator)
                 .map(|p| [p.position.x, p.position.y, p.position.z])
                 .collect()
@@ -1791,14 +1804,19 @@ impl<'a> Game<'a> {
     pub(super) fn level_players_iter(&self) -> impl Iterator<Item = LevelPlayer> + '_ {
         self.local_level_player()
             .into_iter()
-            .chain(self.level_guests().map(|g| LevelPlayer {
-                uuid: g.uuid,
-                position: Vec3::new(g.position[0], g.position[1], g.position[2]),
-                bounds: super::lan_mobs::guest_bounds(g),
-                alive: !g.dead,
-                creative: g.creative(),
-                spectator: g.spectator(),
-            }))
+            .chain(self.level_guests().map(LevelPlayer::guest))
+    }
+    /// A mod opts a bot into each simulation query independently. Ordinary
+    /// player lists, mob AI and network queries never see these extra positions.
+    pub(super) fn fake_level_players(
+        &self,
+        include: fn(mod_api::FakePlayerPresence) -> bool,
+    ) -> impl Iterator<Item = LevelPlayer> + '_ {
+        self.lan
+            .iter()
+            .flat_map(|h| h.present_fakes_in(&h.hub.config.dimension))
+            .filter(move |p| self.lan_acting != Some(p.conn) && include(p.presence))
+            .map(|p| p.player)
     }
     fn local_level_player(&self) -> Option<LevelPlayer> {
         if self.current_staff_vanished() {
@@ -1854,20 +1872,28 @@ impl<'a> Game<'a> {
         {
             return true;
         }
-        self.level_guests().any(|g| {
-            let [px, py, pz] = g.position;
-            !g.dead
-                && !g.spectator()
-                && (range < 0.0
+        // `level_guests`, with the distance asked first: every spawner asks every tick, and
+        // nearly every guest is too far, which needs no level name compared.
+        self.lan.as_ref().is_some_and(|h| {
+            h.hub.guests.iter().any(|g| {
+                let [px, py, pz] = g.position;
+                (range < 0.0
                     || (px - x).powi(2) + (py - y).powi(2) + (pz - z).powi(2) < range * range)
-        })
+                    && !g.dead
+                    && !g.spectator()
+                    && g.placed_in(&h.hub.config.dimension)
+                    && self.lan_acting != Some(g.conn)
+                    && !self.staff_vanished(g.uuid)
+            })
+        }) || self
+            .fake_level_players(|p| p.spawners)
+            .any(|p| p.alive_near(x, y, z, range))
     }
-    /// The players that anchor spawning: everyone in the level, but not the
-    /// fake players (mods' bots), which Horizon keeps out of it, and not
-    /// spectators while `spectatorsGenerateChunks` is off (`ChunkMap.skipPlayer`).
+    /// The players that anchor spawning, including bots opted in by a mod.
+    /// Spectators follow `spectatorsGenerateChunks` (`ChunkMap.skipPlayer`).
     pub(super) fn spawning_players(&self) -> Vec<LevelPlayer> {
         let mut players = self.level_players();
-        // Fake players (mods' bots) do not anchor natural spawning.
+        // Remove fake identities before adding the opted-in ones in this level.
         if let Some(h) = self.lan.as_ref() {
             let fake: Vec<u128> = h
                 .hub
@@ -1878,6 +1904,11 @@ impl<'a> Game<'a> {
                 .collect();
             skip_fakes(&mut players, &fake);
         }
+        // A bot on a resident region's ground is counted by that region alone.
+        players.extend(
+            self.fake_level_players(|p| p.natural_spawning)
+                .filter(|p| !self.chunk_owned_elsewhere(SpawnScratch::chunk(p))),
+        );
         skip_spectators(
             &mut players,
             self.ui
@@ -1914,7 +1945,10 @@ impl<'a> Game<'a> {
     /// then its general rows, each under its type's category. A general row is no `Mob`, so
     /// it is never persistent and adds to no player's local cap, as vanilla's own non-mob
     /// entities; a `Misc` one is skipped by the count itself.
-    pub(super) fn natural_counted(&self) -> Vec<Counted<'_>> {
+    pub(super) fn natural_counted<'pass>(
+        &'pass self,
+        catalog: &'pass crate::game::general::GeneralTypeCatalog,
+    ) -> Vec<Counted<'pass>> {
         let mobs = self.mobs.iter().map(|m| Counted {
             entity: &m.kind.id,
             category: Category::from_name(&m.kind.category),
@@ -1926,7 +1960,6 @@ impl<'a> Game<'a> {
             is_mob: true,
             persistent: m.persistent || horizon_client::mobs::ai::requires_custom_persistence(m),
         });
-        let catalog = crate::game::general::general_type_catalog();
         let general = self.resident_entities.general.rows.iter().map(|row| {
             use mod_api::MobCategory as M;
             let category = match crate::game::general::mob_category(catalog.category(row.type_slot))
@@ -2147,7 +2180,8 @@ impl<'a> Game<'a> {
                     Some(s) => s,
                     None => {
                         laps.lap("sn_level");
-                        let mut counted = self.natural_counted();
+                        let catalog = crate::game::general::general_type_catalog();
+                        let mut counted = self.natural_counted(&catalog);
                         if !self.streaming.compact_forced.is_empty() {
                             counted.retain(|e| loaders.player_counted(e));
                         }
@@ -2389,7 +2423,9 @@ impl<'a> Game<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::native_entity_refs::tests::with_game;
     use super::*;
+    use horizon_client::motion::PlayerMotion;
 
     /// `Level.hasNearbyAlivePlayer` as spawners ask it, against the same
     /// test on every player's full record (`level_players`).
@@ -2398,7 +2434,7 @@ mod tests {
     fn alive_player_near_tests_guests_where_they_stand() {
         use horizon_client::lan::{Joined, NetConfig, PlayerSender, guest::Guest, hub::HubConfig};
         use horizon_protocol::packets::configuration::ClientInformation;
-        use std::sync::{Arc, atomic::AtomicI32, mpsc};
+        use std::sync::{atomic::AtomicI32, mpsc};
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         let net = NetConfig {
@@ -2530,8 +2566,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn end_spawning_reads_the_level_range_not_the_widened_column() {
-        use horizon_client::chunk::{Chunk, LevelShape};
-        use std::sync::Arc;
+        use horizon_client::chunk::LevelShape;
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.dim = Dim::End;
@@ -2570,7 +2605,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_level_lists_its_players_when_it_first_reads_them() {
-        use horizon_client::{lan::playerdata::uuid_ints, motion::PlayerMotion};
+        use horizon_client::lan::playerdata::uuid_ints;
         use mod_api::{PermissionNode, PermissionValueType};
         use std::cell::LazyCell;
 
@@ -2593,14 +2628,12 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn authoritative_world_border_gates_positions_and_whole_chunks() {
-        use horizon_core::position::BlockPos;
         use horizon_world::level::LevelAccess;
         crate::game::native_entity_refs::tests::with_game(|game| {
             game.options.dedicated = Some(Vec::new());
-            game.world.chunks.insert(
-                (0, 0),
-                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
-            );
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
             game.border.set_center([8.0, 8.0]);
             game.border.set_size(16.0);
             assert!(game.natural_level().can_spawn_in_chunk(0, 0));
@@ -2623,8 +2656,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn world_border_outer_chunk_gate_keeps_attempt_randomness() {
-        use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-        use std::sync::Arc;
         crate::game::native_entity_refs::tests::with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             game.world.chunks.insert(
@@ -2680,8 +2711,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn far_monsters_past_vanillas_view_distance_leave_the_cap_open() {
-        use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-        use std::sync::Arc;
         crate::game::native_entity_refs::tests::with_game(|game| {
             for x in [0, 34, 35] {
                 game.world
@@ -2703,7 +2732,8 @@ mod tests {
                 game.mobs
                     .extend((0..71).map(|id| Mob::new(id, kind.clone(), at, 0.0)));
                 let level = game.natural_level();
-                let counted = game.natural_counted();
+                let catalog = crate::game::general::general_type_catalog();
+                let counted = game.natural_counted(&catalog);
                 let player = vec![SpawnPlayer {
                     position: [8.5, 64.0, 8.5],
                     spectator: false,
@@ -2724,8 +2754,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn spawn_mobs_off_keeps_inhabited_shuffle_thunder_and_counts() {
-        use horizon_client::{chunk::Chunk, gamerules::Value, motion::PlayerMotion};
-        use std::sync::Arc;
+        use horizon_client::gamerules::Value;
         crate::game::native_entity_refs::tests::with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             // Two ticking candidate chunks `(0, 0)` and `(1, 0)` surrounded by
@@ -2803,8 +2832,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn thunder_rolls_interleave_per_chunk_with_natural_spawns() {
-        use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-        use std::sync::Arc;
         crate::game::native_entity_refs::tests::with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             let stone = game
@@ -2910,6 +2937,56 @@ mod tests {
                 1,
                 "the weather bolt ticks in the same server tick it spawned"
             );
+        });
+    }
+
+    /// A chunk made in place of a saved one that did not read gets no animals of its own: the
+    /// saved ones are stored beside it, and a pack would join them on every visit.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_in_chunk_gets_no_generation_animals() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let root =
+                std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+            let terrain = VanillaTerrain::new(
+                horizon_client::vanillagen::TerrainResources {
+                    dir: &root.join("worldgen"),
+                    data: Some(&game.pack.data_changes),
+                    registry: game.pack.assets.registry,
+                    biomes: &game.res.core.biomes,
+                    item_data: &game.res.core.item_data,
+                },
+                42,
+            )
+            .unwrap();
+            game.end.set_locator(Some(Arc::new(terrain)));
+            let registry = game.pack.assets.registry;
+            let grass = registry.default_state("minecraft:grass_block").unwrap().0;
+            let plains = u32::from(game.res.biomes().id("minecraft:plains"));
+            game.install_live_features();
+            let mut animals = |stand_in: bool| {
+                for key in (0..64).map(|i| (i % 8, i / 8)) {
+                    let mut chunk = Chunk::empty(key.0, key.1);
+                    for (x, z) in (0..256).map(|i| (i % 16, i / 16)) {
+                        chunk.set(x, 63, z, grass);
+                    }
+                    for section in &mut chunk.sections {
+                        let section = Arc::make_mut(section);
+                        section.light = horizon_client::chunk::Light::Uniform(0xf0);
+                        for i in 0..64 {
+                            section.biomes.set(i, plains);
+                        }
+                    }
+                    (chunk.lit, chunk.fresh, chunk.stand_in) = (true, true, stand_in);
+                    game.world.chunks.insert(key, Arc::new(chunk));
+                }
+                let before = game.mobs.len();
+                game.spawn_fresh_chunks();
+                assert!(!game.world.chunks.has_fresh());
+                game.mobs.len() - before
+            };
+            assert_eq!(animals(true), 0);
+            assert_ne!(animals(false), 0);
         });
     }
 
@@ -3654,7 +3731,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn spawn_checks_pin_the_random_draws_of_both_halves() {
-        use super::super::native_entity_refs::tests::with_game;
         with_game(|game| {
             let level = game.natural_level();
             let placement = |random: &mut LegacyRandom| {
@@ -3852,8 +3928,6 @@ mod tests {
     }
     /// A survival player standing at `at`, and empty lit chunks around the origin.
     fn spawn_check_world(game: &mut Game<'_>, at: Vec3) {
-        use horizon_client::chunk::Chunk;
-        use std::sync::Arc;
         game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
         for cx in -2..=4 {
             for cz in -2..=4 {
@@ -3874,7 +3948,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn natural_spawn_checks_lend_the_mob_and_keep_the_draws() {
-        use super::super::native_entity_refs::tests::with_game;
         with_game(|game| {
             spawn_check_world(game, Vec3::new(0.5, 64.0, 0.5));
             let stone = game.pack.assets.registry.default_state("minecraft:stone");
@@ -3973,7 +4046,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_loner_tropical_fish_reports_its_group_is_full() {
-        use super::super::native_entity_refs::tests::with_game;
         with_game(|game| {
             let level = game.natural_level();
             let (mut loners, mut schools) = (0u32, 0u32);
@@ -4020,7 +4092,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn spawner_checks_tell_the_block_and_keep_the_draws() {
-        use super::super::native_entity_refs::tests::with_game;
         use horizon_client::chunk::block_entity::Next;
         use horizon_client::mobs::spawner::{SpawnData, SpawnDataExt};
         with_game(|game| {
@@ -4110,7 +4181,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn trial_spawner_checks_tell_the_block_and_keep_the_draws() {
-        use super::super::native_entity_refs::tests::with_game;
         use horizon_client::mobs::spawner::{SpawnData, SpawnDataExt};
         use horizon_client::mobs::trial_spawner::{TrialSpawner, TrialState};
         with_game(|game| {
@@ -4203,7 +4273,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn finalize_spawn_cancels_pin_the_draws_and_the_outcome() {
-        use super::super::native_entity_refs::tests::with_game;
         with_game(|game| {
             let kind = game
                 .res
@@ -4268,8 +4337,7 @@ mod tests {
     #[ignore = "daily"]
     fn finalize_spawn_is_told_only_where_vanilla_finalizes() {
         use super::super::creatures::SpawnSite;
-        use super::super::native_entity_refs::tests::with_game;
-        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let heard = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mods = vec![mod_api::ModEntry::new(
             "count-finalize",
             Box::new(CountFinalize(heard.clone())),
@@ -4320,8 +4388,7 @@ mod tests {
     #[ignore = "daily"]
     fn jockeys_finalize_with_the_parents_reason() {
         use super::super::creatures::SpawnSite;
-        use super::super::native_entity_refs::tests::with_game;
-        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mods = vec![mod_api::ModEntry::new(
             "record-finalize",
             Box::new(RecordFinalize(heard.clone())),
@@ -4372,11 +4439,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn mob_despawn_answers_override_vanilla_and_default_passes_through() {
-        use super::super::native_entity_refs::tests::with_game;
         use mod_api::Despawn::{Allow, Default as Vanilla, Deny};
         use std::sync::atomic::Ordering::Relaxed;
-        let answer = std::sync::Arc::new(std::sync::Mutex::new(Vanilla));
-        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let answer = Arc::new(std::sync::Mutex::new(Vanilla));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mods = vec![mod_api::ModEntry::new(
             "despawns",
             Box::new(Despawns(answer.clone(), asked.clone())),
@@ -4456,7 +4522,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn mob_despawn_with_no_listener_draws_as_vanilla() {
-        use super::super::native_entity_refs::tests::with_game;
         with_game(|game| {
             let id = game
                 .spawn_mob(
@@ -4544,7 +4609,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn entity_parts_answer_the_spawn_cluster_size() {
-        use super::super::native_entity_refs::tests::{run_fresh_cases, with_game};
+        use super::super::native_entity_refs::tests::run_fresh_cases;
         if run_fresh_cases(
             "game::natural_spawning::tests::entity_parts_answer_the_spawn_cluster_size",
             "HORIZON_SPAWN_CLUSTER_CHILD",
