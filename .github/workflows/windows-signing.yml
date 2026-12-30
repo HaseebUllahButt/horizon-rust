@@ -101,7 +101,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   build:
-    # launcher.yml's Windows legs: the same flags and checks. A test signing gets no CurseForge key, as its dry runs.
+    # launcher.yml's Windows legs: the same flags and checks.
     needs: decide
     if: needs.decide.outputs.build == 'true'
     name: build ${{ matrix.name }}
@@ -125,7 +125,6 @@ jobs:
       RUSTFLAGS: ${{ matrix.rustflags }}
       BIN: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
       HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
-      HORIZON_CURSEFORGE_API_KEY: ${{ needs.decide.outputs.release == 'true' && secrets.HORIZON_CURSEFORGE_API_KEY || '' }}
       HORIZON_LAUNCHER_VERSION: ${{ needs.decide.outputs.version }}
       HORIZON_LAUNCHER_TAG: ${{ needs.decide.outputs.tag }}
     defaults:
@@ -419,3 +418,4 @@ jobs:
       version: ${{ needs.decide.outputs.version }}
       signer: CN=Test certificate for 'Horizon (horizon-rust) [OSS]'
       test_thumbprint: AB1A7E2F9E9A7D9B6E627DB5B1D60E4DD28B4E84
+      compare_with_build: true
