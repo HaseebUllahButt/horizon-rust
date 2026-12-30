@@ -719,14 +719,14 @@ fn percent_faster(current: f64, other: f64) -> i32 {
 }
 
 /// The widest a picture is taken.
-const PICTURE_WIDTH: u32 = 10240;
+const PICTURE_WIDTH: u32 = 5120;
 
 /// The screenshot quality for pictures to zoom deep into, at a `window` this wide.
 pub(super) fn picture_quality(window: u32) -> u32 {
-    [8, 4]
+    [4, 2]
         .into_iter()
         .find(|quality| window.saturating_mul(*quality) <= PICTURE_WIDTH)
-        .unwrap_or(2)
+        .unwrap_or(1)
 }
 
 /// Only the title may start a benchmark: it opens a world of its own. With `tests`, extra
