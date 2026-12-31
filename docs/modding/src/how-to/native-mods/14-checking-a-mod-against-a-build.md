@@ -17,6 +17,17 @@ In a mod folder, `cargo horizon-mod` does this for you from the SDK it fetched i
   Paper names, offline; `--all` searches every item. `cargo horizon-mod sdk diff <build> <build>` prints what
   changed between two builds, from their small files alone, so it works for builds whose game files are pruned.
 
+For native and Wasm packages, `cargo horizon-mod check path/to/mod.hmod` also reports missing,
+invalid or mismatched `uses.json` evidence. Rebuild from the original mod project with
+`cargo horizon-mod build` for native or `cargo horizon-mod build --wasm` for Wasm, then check the
+new package. If the source scan reports a problem, fix the named source issue first; the build can
+still succeed without a table. A build in a game checkout has no published SDK surface to scan:
+use a mod project pinned to a published SDK to generate this evidence. A native mod that modifies
+the game or uses internals can legitimately require its exact build; rebuilding it does not make
+it portable. Some Wasm packages do not contain the project's SDK pin, so a valid table alone cannot
+prove that its `made_for` matches the original project. Check the project's pin when in doubt. These
+messages do not change whether a package passes its existing checks.
+
 Every command and its exit codes are in [Commands](../../reference/sdk/05-commands.md), and the rule the check
 applies in [Fitting another build](../../reference/sdk/04-fit.md). The rest of this page is how the same check runs
 by hand.

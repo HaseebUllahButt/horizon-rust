@@ -145,11 +145,90 @@ fn native_package_check_keeps_the_json_output_contract() {
                 "sha256": format!("{:x}", Sha256::digest(&bytes)),
                 "size": bytes.len(),
                 "signed": false,
-                "wasm": false
+                "wasm": false,
+                "warnings": ["warning: Compatibility evidence: missing uses.json. Rebuild from the mod project with `cargo horizon-mod build` and check the new package. If the source scan cannot produce a table, follow its diagnostic; compatibility with other builds cannot be established from this package."]
             }
         })
     );
     assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(&stderr));
+}
+
+#[test]
+fn package_check_reports_uses_problems_for_native_and_wasm() {
+    use horizon_mod_package::manifest::sha512_of;
+    use mod_surface::uses::Uses;
+    let dir = tempfile::tempdir().unwrap();
+    let pin = "0123456789abcdef0123456789abcdef01234567";
+    let other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let module = wat::parse_str(r#"(module (@custom "dylink.0" "\01\04\00\00\00\00")
+        (func (export "horizon_layout")) (func (export "horizon_in")) (func (export "horizon_hook")))"#).unwrap();
+    let native_manifest = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nhorizon='{pin}'\nmixins='{pin}'\n"
+    );
+    let wasm_manifest = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[wasm]\nsha512='{}'\ntoolchain='1.99.1'\n",
+        sha512_of(&module)
+    );
+    let cargo = format!(
+        "[package]\nname='m'\nversion='1'\n[package.metadata.horizon]\nsdk='{pin}'\n[dependencies]\nhorizon-mod-api={{path='.horizon/sdk/api/crates/horizon-mod-api'}}\n"
+    );
+    let wrong = Uses { items: vec![] }.table(other).to_json();
+    let valid = Uses { items: vec![] }.table(pin).to_json();
+    for (manifest, wasm) in [(&native_manifest, false), (&wasm_manifest, true)] {
+        for (table, expected) in [
+            (None, "missing uses.json"),
+            (Some("{"), "invalid uses.json"),
+            (Some(wrong.as_str()), "was made for SDK"),
+            (Some(valid.as_str()), ""),
+        ] {
+            let mut files: Vec<(&str, &[u8])> =
+                vec![("Cargo.toml", cargo.as_bytes()), ("src/lib.rs", b"")];
+            if wasm {
+                files.push(("mod.wasm", &module));
+            }
+            if let Some(table) = table {
+                files.push(("uses.json", table.as_bytes()));
+            }
+            let path = dir.path().join("m.hmod");
+            std::fs::write(&path, Package::write_files(manifest, &files).unwrap()).unwrap();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            check(&[path.to_str().unwrap().into()], &mut out, &mut err).unwrap();
+            let text = String::from_utf8(err).unwrap();
+            if expected.is_empty() {
+                assert!(!text.contains("Compatibility evidence:"), "{text}");
+            } else {
+                assert!(text.contains(expected), "{text}");
+                assert!(
+                    text.contains(if wasm {
+                        "cargo horizon-mod build --wasm"
+                    } else {
+                        "cargo horizon-mod build"
+                    }),
+                    "{text}"
+                );
+            }
+        }
+    }
+    let external = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[wasm]\nsha512='{}'\ntoolchain='1.99.1'\nbuilt_with='test'\n",
+        sha512_of(&module)
+    );
+    let path = dir.path().join("external.hmod");
+    std::fs::write(
+        &path,
+        Package::write_files(
+            &external,
+            &[("mod.wasm", &module), ("uses.json", valid.as_bytes())],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    check(&[path.to_str().unwrap().into()], &mut out, &mut err).unwrap();
+    let text = String::from_utf8(err).unwrap();
+    assert!(text.contains("no SDK pin to compare"), "{text}");
 }
 
 #[test]

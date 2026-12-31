@@ -825,24 +825,28 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
                 Ok(None)
             }
         }
-        Scanned::Exact(_) => {
+        Scanned::Exact(why) => {
             println!(
-                "{} is made for exactly one build ({}); it has no uses table.",
+                "{} is made for exactly one build ({}; {why}); it has no uses.json.",
                 package.manifest.name, sdk.name
             );
             Ok(None)
         }
-        Scanned::Unread(why) => Err(why),
+        Scanned::Unread(why) => Err(format!(
+            "cannot produce uses.json: {why}. Fix the source scan issue, then run `cargo horizon-mod check` and rebuild."
+        )),
     };
-    if let Some(hint) = uses_table::compatibility_hint(
-        &package.manifest,
-        cargo_toml.as_deref(),
-        Ok(uses
-            .as_ref()
-            .ok()
-            .and_then(Option::as_deref)
-            .map(str::as_bytes)),
-    ) {
+    if package.manifest.native.is_some()
+        && let Some(hint) = uses_table::compatibility_hint(
+            &package.manifest,
+            cargo_toml.as_deref(),
+            Ok(uses
+                .as_ref()
+                .ok()
+                .and_then(Option::as_deref)
+                .map(str::as_bytes)),
+        )
+    {
         eprintln!("{hint}");
     }
     if unbuilt {

@@ -115,37 +115,77 @@ pub(crate) fn scan_for_sdk(
     scan_with_game(entry, root, surface, &game_fingerprints)
 }
 
-/// The Nightly compatibility hint for a native package.
+/// Compatibility evidence carried by a code package. Wasm packages may omit Cargo.toml,
+/// so only compare their table against a pin when the package actually carries one.
 pub(crate) fn package_hint(path: &Path) -> Option<String> {
-    let manifest = native::read_manifest(path).ok()?;
-    // Native packages cap all source files together at 64 MiB.
+    let manifest = native::read_manifest(path)
+        .or_else(|_| Package::read(path).map(|p| p.manifest))
+        .ok()?;
+    if manifest.native.is_none() && manifest.wasm.is_none() {
+        return None;
+    }
     let cargo = Package::entry(path, "Cargo.toml", 64 << 20).ok().flatten();
     let uses = Package::entry(path, USES_FILE, MAX_USES);
     compatibility_hint(
         &manifest,
         cargo.as_deref(),
-        uses.as_ref().map(|bytes| bytes.as_deref()).map_err(|_| ()),
+        uses.as_ref().map(|b| b.as_deref()).map_err(|e| e.as_str()),
     )
 }
 
 pub(crate) fn compatibility_hint(
     manifest: &Manifest,
     cargo: Option<&[u8]>,
-    uses: Result<Option<&[u8]>, ()>,
+    uses: Result<Option<&[u8]>, &str>,
 ) -> Option<String> {
-    let pin = &manifest.native.as_ref()?.horizon;
     let cargo: Option<toml::Table> = cargo
         .and_then(|bytes| std::str::from_utf8(bytes).ok())
         .and_then(|text| toml::from_str(text).ok());
-    let reason = native::changes_game(manifest, cargo.as_ref()).or_else(|| match uses {
-        Ok(None) => Some("missing uses.json"),
-        Ok(Some(bytes)) if UsesTable::read(bytes).is_ok_and(|table| table.made_for == *pin) => None,
-        _ => Some("no valid uses.json for the pinned build"),
+    let native = manifest.native.as_ref();
+    let pin = native.map(|n| n.horizon.as_str()).or_else(|| {
+        cargo
+            .as_ref()?
+            .get("package")?
+            .get("metadata")?
+            .get("horizon")?
+            .get("sdk")?
+            .as_str()
+            .filter(|pin| horizon_mod_package::manifest::revision(pin))
     });
-    if let Some(reason) = reason {
+    if native.is_none() && manifest.wasm.is_none() {
+        return None;
+    }
+    if let Some(reason) = native.and_then(|_| native::changes_game(manifest, cargo.as_ref())) {
         return Some(format!(
-            "Nightly compatibility: exact-build-only ({reason}). Pinned to Nightly build {pin}. Rebuild for each Nightly."
+            "Nightly compatibility: exact-build-only ({reason}). Pinned to Nightly build {}. Rebuild for each Nightly.",
+            pin.unwrap_or("unknown")
         ));
+    }
+    let command = if native.is_some() {
+        "cargo horizon-mod build"
+    } else {
+        "cargo horizon-mod build --wasm"
+    };
+    let problem = match uses {
+        Err(error) => Some(format!("cannot read uses.json: {error}")),
+        Ok(None) => Some("missing uses.json".to_owned()),
+        Ok(Some(bytes)) => match UsesTable::read(bytes) {
+            Err(error) => Some(format!("invalid uses.json: {error}")),
+            Ok(table) if pin.is_some_and(|pin| table.made_for != pin) => Some(format!(
+                "uses.json was made for SDK {}, but the package pins {}",
+                table.made_for,
+                pin.unwrap_or_default()
+            )),
+            Ok(_) => None,
+        },
+    };
+    if let Some(problem) = problem {
+        return Some(format!(
+            "Compatibility evidence: {problem}. Rebuild from the mod project with `{command}` and check the new package. If the source scan cannot produce a table, follow its diagnostic; compatibility with other builds cannot be established from this package."
+        ));
+    }
+    if native.is_none() {
+        return pin.is_none().then(|| "Compatibility evidence: uses.json is valid, but this package has no SDK pin to compare with made_for. Check the original project and rebuild if needed.".into());
     }
     let Some(cargo) = cargo else {
         return Some("Nightly compatibility: unknown (could not read Cargo.toml).".into());
@@ -341,20 +381,21 @@ mod tests {
     }
 
     #[test]
-    fn native_mod_without_usable_uses_is_exact() {
+    fn native_mod_reports_why_uses_evidence_is_unusable() {
         let manifest = native_manifest("", "");
-        assert_eq!(
-            compatibility_hint(&manifest, Some(API_CARGO), Ok(None)).unwrap(),
-            format!(
-                "Nightly compatibility: exact-build-only (missing uses.json). Pinned to Nightly build {PIN}. Rebuild for each Nightly."
-            )
+        let missing = compatibility_hint(&manifest, Some(API_CARGO), Ok(None)).unwrap();
+        assert!(
+            missing.contains("missing uses.json") && missing.contains("cargo horizon-mod build"),
+            "{missing}"
         );
+        let invalid = compatibility_hint(&manifest, Some(API_CARGO), Ok(Some(b"{"))).unwrap();
+        assert!(invalid.contains("invalid uses.json"), "{invalid}");
         let outdated = Uses { items: vec![] }.table("a".repeat(40)).to_json();
-        assert_eq!(
-            compatibility_hint(&manifest, Some(API_CARGO), Ok(Some(outdated.as_bytes()))).unwrap(),
-            format!(
-                "Nightly compatibility: exact-build-only (no valid uses.json for the pinned build). Pinned to Nightly build {PIN}. Rebuild for each Nightly."
-            )
+        let wrong =
+            compatibility_hint(&manifest, Some(API_CARGO), Ok(Some(outdated.as_bytes()))).unwrap();
+        assert!(
+            wrong.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && wrong.contains(PIN),
+            "{wrong}"
         );
     }
 
