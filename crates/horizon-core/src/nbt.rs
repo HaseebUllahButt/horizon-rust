@@ -1126,8 +1126,7 @@ impl Writer<'_> {
         }
         let mut entry = Some(entry);
         for (name, value) in values {
-            if let Some(entry) =
-                entry.take_if(|e| name.0.iter().copied().gt(e.name.encode_utf16()))
+            if let Some(entry) = entry.take_if(|e| name.0.iter().copied().gt(e.name.encode_utf16()))
             {
                 self.raw_entry(entry)?;
             }
