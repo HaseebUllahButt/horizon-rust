@@ -5,14 +5,19 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
+    thread::JoinHandle,
+    time::Duration,
 };
 
 /// Asked for a counted output by name and length.
 pub type Elsewhere<'a> = dyn FnMut(&str, u64) -> Option<Arc<Block>> + 'a;
 /// A run may take this long; a real one takes milliseconds.
 const PATIENCE: u64 = 5_000_000_000;
+/// Between two buffers an idle kit gives back. The driver holds up the renderer while it frees memory: a
+/// kit's hundred buffers in one go, beside another kit's, cost a frame 20 ms.
+const RELEASE_PAUSE: Duration = Duration::from_millis(5);
 
 /// What one run is given and gives back, in host memory.
 pub struct Frame {
@@ -35,6 +40,44 @@ struct Shader {
 struct Awake {
     buffers: HashMap<&'static str, Buffer>,
     frames: Vec<Arc<Frame>>,
+}
+
+/// An idle kit's memory, given back a buffer at a time. Dropping this frees what is left at once.
+struct Release {
+    hurry: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Release {
+    fn start(awake: Awake) -> Self {
+        let hurry = Arc::new(AtomicBool::new(false));
+        let asked = hurry.clone();
+        // Without a thread the closure is dropped, and all of it freed here.
+        let thread = std::thread::Builder::new()
+            .name("gpu memory".into())
+            .spawn(move || {
+                // A frame someone still reads goes with its last user.
+                let frames = awake.frames.into_iter().filter_map(Arc::into_inner);
+                let hosts =
+                    frames.flat_map(|f| f.inputs.into_values().chain(f.outputs.into_values()));
+                for buffer in awake.buffers.into_values().chain(hosts) {
+                    drop(buffer);
+                    if !asked.load(Relaxed) {
+                        std::thread::park_timeout(RELEASE_PAUSE);
+                    }
+                }
+            })
+            .ok();
+        Self { hurry, thread }
+    }
+}
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.hurry.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
 }
 
 /// A program, ready to run.
@@ -60,6 +103,7 @@ pub struct Kit {
     clocks: Vec<u64>,
     active_clocks: usize,
     awake: Option<Awake>,
+    release: Option<Release>,
 }
 
 impl Kit {
@@ -93,6 +137,7 @@ impl Kit {
             clocks: Vec::new(),
             active_clocks: 0,
             awake: None,
+            release: None,
         };
         kit.make()?;
         gpu.save_pipelines();
@@ -206,6 +251,7 @@ impl Kit {
             clocks: Vec::new(),
             active_clocks: 0,
             awake: None,
+            release: None,
         };
         kit.make()?;
         Ok(kit)
@@ -241,6 +287,8 @@ impl Kit {
         if let Some(awake) = &self.awake {
             return Ok(awake.frames.clone());
         }
+        // Never the old memory beside the new.
+        self.release = None;
         let gpu = &self.gpu;
         let mut buffers = HashMap::new();
         for (name, memory) in &self.program.buffers {
@@ -288,9 +336,12 @@ impl Kit {
         });
         Ok(frames)
     }
-    /// Gives the memory back until the next [`Self::wake`]; a frame's when its last user is done with it.
+    /// Gives the memory back until the next [`Self::wake`], over about half a second; a frame's when its last
+    /// user is done with it.
     pub fn sleep(&mut self) {
-        self.awake = None;
+        if let Some(awake) = self.awake.take() {
+            self.release = Some(Release::start(awake));
+        }
     }
     /// Writes the tables.
     fn fill(&self, buffers: &HashMap<&'static str, Buffer>) -> Result<(), Error> {
