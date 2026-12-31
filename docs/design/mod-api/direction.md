@@ -42,7 +42,8 @@ and deprecated entries. Something new gets a name of its own:
   [what a change is](../../modding/src/reference/sdk/02-surface.md#wasm-mods-on-a-later-build).
 
 A published part goes only when keeping it would be wrong or unsafe, or when the vanilla code it stood for is gone. The
-change note then says what breaks and how a mod moves.
+change note then says what breaks and how a mod moves. The removal is also listed by exact id and call key
+([retiring published API](lifecycle.md#retiring-published-api)).
 
 ## What new API looks like
 
