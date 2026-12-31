@@ -5,9 +5,11 @@
 //! counts, and the shaders write the bits.
 mod huffman;
 
+use flate2::{Decompress, FlushDecompress, Status};
 use horizon_gpu_compute::{Frame, Gpu, Groups, Kit, Memory, Program, Step};
 use huffman::{DISTANCES, END, LITERALS};
 use std::{
+    cell::RefCell,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Instant,
 };
@@ -138,23 +140,40 @@ struct Totals {
     millis: f64,
 }
 
-/// Require exactly one complete zlib stream, including its checksum. One
-/// spare byte lets the decoder reach the trailer and bounds excess output.
-fn matches_input(input: &[u8], stream: &[u8], read: &mut Vec<u8>) -> bool {
-    use flate2::{Decompress, FlushDecompress, Status};
-    read.resize(input.len() + 1, 0);
-    let mut decoder = Decompress::new(true);
+/// Whether `stream` is exactly one complete zlib stream of `input`, with its checksum. `decoder` and
+/// `read` are only scratch, for reuse: one spare byte of `read` lets the decoder reach the trailer and
+/// bounds excess output.
+fn matches_input(
+    input: &[u8],
+    stream: &[u8],
+    decoder: &mut Decompress,
+    read: &mut Vec<u8>,
+) -> bool {
+    decoder.reset(true);
+    if read.len() <= input.len() {
+        read.resize(input.len() + 1, 0);
+    }
+    let room = &mut read[..=input.len()];
     matches!(
-        decoder.decompress(stream, read, FlushDecompress::Finish),
+        decoder.decompress(stream, room, FlushDecompress::Finish),
         Ok(Status::StreamEnd)
     ) && decoder.total_in() == stream.len() as u64
         && decoder.total_out() == input.len() as u64
-        && &read[..input.len()] == input
+        && &room[..input.len()] == input
+}
+
+/// Whether `stream`, from [`Deflater::deflate`], is one whole zlib stream of exactly `input`. Each
+/// thread keeps a decoder.
+pub fn inflates_to(input: &[u8], stream: &[u8]) -> bool {
+    thread_local! {
+        static SCRATCH: RefCell<(Decompress, Vec<u8>)> =
+            RefCell::new((Decompress::new(true), Vec::new()));
+    }
+    SCRATCH.with_borrow_mut(|(decoder, read)| matches_input(input, stream, decoder, read))
 }
 
 pub struct Deflater {
     kit: Kit,
-    compared: u64,
     /// After a GPU error or a wrong result, the CPU does everything.
     closed: bool,
     totals: Totals,
@@ -170,14 +189,14 @@ impl Deflater {
     pub fn open(gpu: &Arc<Gpu>) -> Result<Self, Error> {
         Ok(Self {
             kit: Kit::open(gpu, program()?)?,
-            compared: 0,
             closed: false,
             totals: Totals::default(),
         })
     }
 
     /// Each input as a whole zlib stream (header, deflate blocks, adler32), or None for the caller to do on the CPU
-    /// (too long, did not fit, GPU error).
+    /// (too long, did not fit, GPU error). A save can replace the only copy of a chunk: the caller checks every
+    /// stream with [`inflates_to`] before it uses it, even on proven devices, and reports with [`Self::checked`].
     pub fn deflate(&mut self, streams: &[&[u8]]) -> Vec<Option<Vec<u8>>> {
         let mut out = vec![None; streams.len()];
         let fits = |s: &[u8]| !s.is_empty() && s.len() <= Self::LARGEST;
@@ -201,7 +220,7 @@ impl Deflater {
             let inputs: Vec<&[u8]> = round.iter().map(|&i| streams[i]).collect();
             match self.round(&inputs) {
                 Ok(made) => {
-                    for (&i, stream) in round.iter().zip(self.checked(&inputs, made)) {
+                    for (&i, stream) in round.iter().zip(made) {
                         out[i] = stream;
                     }
                 }
@@ -214,27 +233,15 @@ impl Deflater {
         out
     }
 
-    /// A save can replace the only copy of a chunk. Check every stream, even
-    /// on proven devices, and discard the whole run on the first mismatch.
-    fn checked(&mut self, inputs: &[&[u8]], made: Vec<Option<Vec<u8>>>) -> Vec<Option<Vec<u8>>> {
-        let mut read = Vec::new();
-        for (input, stream) in inputs.iter().zip(&made) {
-            let Some(stream) = stream else { continue };
-            if !matches_input(input, stream, &mut read) {
-                log::error!(
-                    "Horizon: a chunk compressed on the GPU does not inflate to itself ({} bytes)",
-                    input.len(),
-                );
-                self.kit.refuse();
-                self.closed = true;
-                return vec![None; inputs.len()];
-            }
-            self.compared += 1;
-        }
-        if !self.kit.proven() && self.compared >= PROOF {
+    /// How the checks of this deflater's streams went: `right` were their input, and `wrong` says that one
+    /// was not, after which it makes no more.
+    pub fn checked(&mut self, right: u64, wrong: bool) {
+        if wrong && !self.closed {
+            self.kit.refuse();
+            self.closed = true;
+        } else if !self.closed && !self.kit.proven() && right >= PROOF {
             self.kit.prove();
         }
-        made
     }
 
     /// One run over streams that fit it.
@@ -430,21 +437,20 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_input;
+    use super::inflates_to;
 
     #[test]
     fn only_a_complete_zlib_stream_of_the_saved_bytes_is_accepted() {
         let stream = [
             0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 7, 0, 6, 0x2c, 2, 0x15,
         ];
-        let mut read = Vec::new();
-        assert!(matches_input(b"hello", &stream, &mut read));
-        assert!(!matches_input(b"other", &stream, &mut read));
-        assert!(!matches_input(b"hell", &stream, &mut read));
+        assert!(inflates_to(b"hello", &stream));
+        assert!(!inflates_to(b"other", &stream));
+        assert!(!inflates_to(b"hell", &stream));
         // The payload is complete, but the checksum is truncated.
-        assert!(!matches_input(b"hello", &stream[..12], &mut read));
+        assert!(!inflates_to(b"hello", &stream[..12]));
         let mut trailing = stream.to_vec();
         trailing.push(0);
-        assert!(!matches_input(b"hello", &trailing, &mut read));
+        assert!(!inflates_to(b"hello", &trailing));
     }
 }

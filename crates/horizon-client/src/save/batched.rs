@@ -1,17 +1,20 @@
 //! A world with GPU Chunk Loading deflates its chunk records in batches. An encoder thread in front
-//! of the region writer makes their raw NBT on the save pool and hands it to a deflate thread. The
-//! writer gets every submission in the order it was made and does the usual CPU work for whatever
+//! of the region writer makes their raw NBT on the save pool and hands it to a deflate thread. A check
+//! thread behind that one inflates every stream again, on the save pool, while the next batch deflates.
+//! The writer gets every submission in the order it was made and does the usual CPU work for whatever
 //! has no result, so what it guarantees is the same.
 use super::writes::Submission;
 use super::*;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
 /// Deflates many streams at once. Each result is a whole zlib stream, or `None` to leave that one to
-/// the CPU.
+/// the CPU. No stream is used before it has been inflated and compared.
 pub trait BatchDeflater {
     fn deflate(&mut self, streams: &[&[u8]]) -> Vec<Option<Vec<u8>>>;
+    /// How many streams so far inflated to their input, and whether one did not: then it must make no more.
+    fn checked(&mut self, _right: u64, _wrong: bool) {}
 }
 
 /// Makes the deflater, on the deflate thread, when a save first wants one.
@@ -56,6 +59,26 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         let _ = self.out.set(HashMap::new());
+    }
+}
+
+/// A batch's streams on their way to the check.
+struct Made {
+    job: Job,
+    streams: Vec<Option<Vec<u8>>>,
+}
+
+/// What the check thread found, for the deflater.
+#[derive(Default)]
+struct Verdict {
+    right: AtomicU64,
+    wrong: AtomicBool,
+}
+
+impl Verdict {
+    fn tell(&self, deflater: &mut dyn BatchDeflater) {
+        let wrong = self.wrong.load(Ordering::Acquire);
+        deflater.checked(self.right.load(Ordering::Acquire), wrong);
     }
 }
 
@@ -226,13 +249,43 @@ fn raw(records: &[(u64, Record)], spare: &Spare) -> Vec<(u64, Vec<u8>)> {
 }
 
 fn deflate(open: &Open, jobs: mpsc::Receiver<Job>, ready: &AtomicBool, spare: &Spare) {
+    let verdict = Verdict::default();
     let mut deflater = None;
+    std::thread::scope(|scope| {
+        // One batch waits while another is checked and the next deflates.
+        let (made, take) = mpsc::sync_channel(1);
+        match std::thread::Builder::new()
+            .name("horizon-save-check".into())
+            .spawn_scoped(scope, || check(take, &verdict, spare))
+        {
+            Ok(_) => make(open, &jobs, ready, spare, &mut deflater, &verdict, made),
+            Err(why) => log::warn!("Horizon: chunks are compressed on the CPU: {why}"),
+        }
+        ready.store(false, Ordering::Release);
+    });
+    // The last batches' checks have ended too.
+    if let Some(deflater) = &mut deflater {
+        verdict.tell(&mut **deflater);
+    }
+}
+
+fn make(
+    open: &Open,
+    jobs: &mpsc::Receiver<Job>,
+    ready: &AtomicBool,
+    spare: &Spare,
+    deflater: &mut Option<Box<dyn BatchDeflater>>,
+    verdict: &Verdict,
+    to: mpsc::SyncSender<Made>,
+) {
     loop {
-        let mut job = match jobs.recv_timeout(IDLE) {
+        let job = match jobs.recv_timeout(IDLE) {
             Ok(job) => job,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 ready.store(false, Ordering::Release);
-                deflater = None;
+                if let Some(mut idle) = deflater.take() {
+                    verdict.tell(&mut *idle);
+                }
                 *spare
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
@@ -240,8 +293,8 @@ fn deflate(open: &Open, jobs: mpsc::Receiver<Job>, ready: &AtomicBool, spare: &S
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
-        let made = match &mut deflater {
-            Some(made) => made,
+        let deflater = match deflater {
+            Some(deflater) => deflater,
             None => match open() {
                 Ok(made) => deflater.insert(made),
                 Err(why) => {
@@ -254,23 +307,57 @@ fn deflate(open: &Open, jobs: mpsc::Receiver<Job>, ready: &AtomicBool, spare: &S
         if job.raws.is_empty() {
             continue;
         }
-        let streams: Vec<&[u8]> = job.raws.iter().map(|(_, raw)| &raw[..]).collect();
-        let results = job.raws.iter().zip(made.deflate(&streams));
-        let results: HashMap<_, _> = results
-            .filter_map(|((sequence, _), z)| Some((*sequence, z?)))
-            .collect();
+        verdict.tell(&mut **deflater);
+        let inputs: Vec<&[u8]> = job.raws.iter().map(|(_, raw)| &raw[..]).collect();
+        let streams = deflater.deflate(&inputs);
         // Nothing of a whole batch: the deflater has given up, as after a GPU error.
-        if results.is_empty() {
-            ready.store(false, Ordering::Release);
+        if streams.iter().all(Option::is_none) {
             log::warn!("Horizon: chunks are compressed on the CPU: the deflater returned none");
             return;
         }
-        let _ = job.out.set(results);
+        if to.send(Made { job, streams }).is_err() {
+            return;
+        }
+    }
+}
+
+/// Inflates every stream and compares it with its NBT before the writer gets it: a save can replace the
+/// only copy of a chunk. After one mismatch no batch passes, and the writer deflates them itself.
+fn check(made: mpsc::Receiver<Made>, verdict: &Verdict, spare: &Spare) {
+    for Made { mut job, streams } in made {
+        let expected = streams.iter().flatten().count();
+        let raws = std::mem::take(&mut job.raws);
+        let work = Arc::new((raws, streams, AtomicUsize::new(0)));
+        let from = work.clone();
+        super::compression_pool::pool().run(work.0.len(), move |i| {
+            let (raws, streams, right) = &*from;
+            // Only a stream seen to be right counts.
+            if let Some(stream) = &streams[i]
+                && horizon_gpu_deflate::inflates_to(&raws[i].1, stream)
+            {
+                right.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        // `run` has dropped the closure, so the batch is ours again.
+        let Some((raws, streams, right)) = Arc::into_inner(work) else {
+            continue;
+        };
+        if right.into_inner() != expected {
+            log::error!("Horizon: a chunk compressed on the GPU does not inflate to itself");
+            verdict.wrong.store(true, Ordering::Release);
+        }
+        if verdict.wrong.load(Ordering::Acquire) {
+            continue;
+        }
+        (verdict.right).fetch_add(expected as u64, Ordering::Release);
+        let results = raws.iter().zip(streams);
+        let results = results.filter_map(|((sequence, _), z)| Some((*sequence, z?)));
+        let _ = job.out.set(results.collect());
         let mut spare = spare
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         spare.extend(
-            (job.raws.drain(..).map(|(_, raw)| raw))
+            (raws.into_iter().map(|(_, raw)| raw))
                 .filter(|raw| raw.capacity() <= horizon_world::region::RETAINED_DECODE_BYTES),
         );
     }
@@ -334,5 +421,63 @@ mod tests {
             let root = record.nbt(Limits::saved()).unwrap();
             assert_eq!(root.tag.get("version"), Some(&Tag::Int(version + x)));
         }
+    }
+
+    /// Right streams for a while, then one with a flipped bit in every batch.
+    struct Bad(Arc<AtomicUsize>, Arc<AtomicBool>);
+
+    impl BatchDeflater for Bad {
+        fn deflate(&mut self, streams: &[&[u8]]) -> Vec<Option<Vec<u8>>> {
+            if self.1.load(Ordering::Relaxed) {
+                return vec![None; streams.len()];
+            }
+            let bad = self.0.fetch_add(1, Ordering::Relaxed) >= 2;
+            let encode = |raw: &&[u8]| Compression::Zlib.encode(raw).unwrap();
+            let mut made: Vec<_> = streams.iter().map(encode).map(Some).collect();
+            if let Some(last) = made.last_mut().and_then(Option::as_mut).filter(|_| bad) {
+                let middle = last.len() / 2;
+                last[middle] ^= 4;
+            }
+            made
+        }
+        fn checked(&mut self, _: u64, wrong: bool) {
+            self.1.fetch_or(wrong, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_wrong_stream_never_reaches_a_region_file_and_stops_the_deflater() {
+        let _codec = super::super::compression_pool::holding_selected_codec();
+        let dir = tempfile::tempdir().unwrap();
+        let mut save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+        let (batches, stopped) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (counted, told) = (batches.clone(), stopped.clone());
+        save.deflate_in_batches(16, move || Ok(Box::new(Bad(counted.clone(), told.clone()))));
+        let mut version = 0;
+        while !stopped.load(Ordering::Relaxed) {
+            version += 100;
+            let records = (0..40).map(|x| {
+                let root = NamedTag {
+                    name: Default::default(),
+                    tag: Tag::compound([("version", Tag::Int(version + x))]),
+                };
+                ((x, 0), Some(root))
+            });
+            save.write_records("region", records.collect(), false)
+                .unwrap();
+            save.flush().unwrap();
+            assert!(version < 1_000_000, "the wrong stream was not reported");
+            for x in 0..40 {
+                let path = dir.path().join(format!("region/r.{}.0.mca", x >> 5));
+                let mut region = RegionFile::open(&path).unwrap();
+                let record = region.read(ChunkPos::new(x, 0)).unwrap().unwrap();
+                let root = record.nbt(Limits::saved()).unwrap();
+                assert_eq!(root.tag.get("version"), Some(&Tag::Int(version + x)));
+            }
+        }
+        assert!(batches.load(Ordering::Relaxed) >= 3);
     }
 }

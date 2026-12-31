@@ -8,6 +8,10 @@ impl BatchDeflater for Deflater {
     fn deflate(&mut self, streams: &[&[u8]]) -> Vec<Option<Vec<u8>>> {
         Deflater::deflate(self, streams)
     }
+
+    fn checked(&mut self, right: u64, wrong: bool) {
+        Deflater::checked(self, right, wrong);
+    }
 }
 
 impl SaveDir {
