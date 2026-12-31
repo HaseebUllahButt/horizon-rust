@@ -18,11 +18,15 @@ In a mod folder, `cargo horizon-mod` does this for you from the SDK it fetched i
   changed between two builds, from their small files alone, so it works for builds whose game files are pruned.
 
 Run `cargo horizon-mod check path/to/mod.hmod` to see whether a native or Wasm package
-carries usable API records in `uses.json`. If the file is missing, empty, invalid or for the
+carries usable API records in `uses.json`. If the file is missing, invalid or for the
 wrong SDK, rebuild the original project with `cargo horizon-mod build` (native) or
 `cargo horizon-mod build --wasm` (Wasm), then check the new package. Follow any source scan
 diagnostic even if the build succeeded. Projects in a game checkout need a published SDK
 outside the checkout to generate this file.
+
+An empty list means the scan found no API items. It cannot establish compatibility across
+builds. If your source uses the API, run `cargo horizon-mod check --uses` and investigate
+any missing items before rebuilding. Rebuilding unchanged source can produce the same empty list.
 
 Native mods that change game code or use internals can still require an exact build.
 Some Wasm packages omit the SDK pin. In that case compare `made_for` with the original

@@ -178,7 +178,11 @@ pub(crate) fn compatibility_hint(
             Ok(table) if !revision(&table.made_for) => {
                 Some("invalid uses.json SDK revision".into())
             }
-            Ok(table) if table.entries.is_empty() => Some("empty uses.json entries".into()),
+            Ok(table) if table.entries.is_empty() => {
+                return Some(format!(
+                    "Compatibility evidence: uses.json lists no API items. Compatibility with other builds is unknown. If the source uses the API, check the scan with `cargo horizon-mod check --uses` before rebuilding with `{command}`."
+                ));
+            }
             Ok(table)
                 if table.entries.iter().any(|e| {
                     e.id.is_empty()

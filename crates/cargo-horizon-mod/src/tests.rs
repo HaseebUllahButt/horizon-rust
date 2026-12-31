@@ -188,7 +188,7 @@ fn package_check_reports_uses_problems_for_native_and_wasm() {
             (None, "missing uses.json"),
             (Some("{"), "invalid uses.json"),
             (Some(wrong.as_str()), "was made for SDK"),
-            (Some(empty.as_str()), "empty uses.json"),
+            (Some(empty.as_str()), "uses.json lists no API items"),
             (Some(bad_revision.as_str()), "invalid uses.json SDK"),
             (Some(bad_hash.as_str()), "invalid uses.json item"),
             (Some(valid.as_str()), ""),
@@ -211,6 +211,13 @@ fn package_check_reports_uses_problems_for_native_and_wasm() {
                 assert!(!text.contains("Compatibility evidence:"), "{text}");
             } else {
                 assert!(text.contains(expected), "{text}");
+                if table == Some(empty.as_str()) {
+                    assert!(
+                        text.contains("unknown") && text.contains("If the source uses the API"),
+                        "{text}"
+                    );
+                    assert!(!text.contains("portable"), "{text}");
+                }
                 assert!(
                     text.contains(if wasm {
                         "cargo horizon-mod build --wasm"
