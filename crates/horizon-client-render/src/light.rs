@@ -348,9 +348,9 @@ mod layers;
 mod relight;
 mod scratch;
 
-pub(crate) use chunk_light::light_chunks_with_scratch;
+pub(crate) use chunk_light::{light_chunk_with_scratch, light_chunks_with_scratch};
 #[cfg(test)]
-use chunk_light::{At, light_chunk_with_scratch, pack_lighting, states_of};
+use chunk_light::{At, pack_lighting, states_of};
 pub use chunk_light::{apply_lighting, apply_relighting, light_chunk};
 use chunk_light::{nibble, section_needs_compact};
 #[cfg(test)]
