@@ -112,8 +112,9 @@ last ones are still on their way to the disk then, so also count until the last 
 ### Current figures
 
 2026-12-31, Ryzen 5 5600X, RTX 4060, Linux, `fast` profile, 60 FPS cap. "Before" is this branch with main merged
-(`f87f62e8127`), "after" is `ded193f6561`. Later commits only merge main's file splits and move code out of a recursive
-function. Medians of five alternating runs of 40,401 Overworld chunks, with the lowest and highest in brackets.
+(`f87f62e8127`), "after" is `ded193f6561`. Medians of five alternating runs of 40,401 Overworld chunks, with the lowest
+and highest in brackets. The later fixes and merges changed nothing here: `e253a78737f` made 5,604 and saved 5,094
+[5,092–5,162] in three runs, 2,065 and 2,015 with the setting off. No run left work to the CPU.
 "Saved" is when the system had the bytes, not when the disk did.
 
 | | Off | On, before | On, after |
