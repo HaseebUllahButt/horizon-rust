@@ -10,7 +10,10 @@ use super::super::{
     router::RouterSamplers,
 };
 use super::*;
-use crate::{chunk::BlockSection, heightmap::Heightmap};
+use crate::{
+    chunk::{BlockSection, replace::count_u4},
+    heightmap::Heightmap,
+};
 use horizon_core::density::{Beardifier, StructureBounds, TerrainAdjustment};
 
 /// The sections a chunk has in the shaders' buffers, however many the level has.
@@ -225,6 +228,15 @@ fn indices_below(words: &[u64], bits: u32, len: usize) -> bool {
 /// A bad per-slot count would underflow on a subsequent block edit, even
 /// when all indices are valid and the counts add up to a full section.
 fn checked_counts(words: &[u64], bits: u32, reported: &[u32]) -> Option<Vec<u16>> {
+    if bits == 4 && words.len() == 256 {
+        // Every block has one index: the counts add up only if none lies past the palette.
+        let counts: Vec<u16> = (0..reported.len().min(16) as u32)
+            .map(|slot| count_u4(words, slot) as u16)
+            .collect();
+        let all = counts.iter().map(|&n| u32::from(n));
+        return (all.clone().sum::<u32>() == 4096 && all.eq(reported.iter().copied()))
+            .then_some(counts);
+    }
     if !indices_below(words, bits, reported.len()) {
         return None;
     }
@@ -650,6 +662,21 @@ mod tests {
         words[255] = 1 << 60;
         assert_eq!(checked_counts(&words, 4, &[4095, 1]), Some(vec![4095, 1]));
         assert_eq!(checked_counts(&words, 4, &[4096, 0]), None);
+        // The last block's slot is not in the palette.
+        assert_eq!(checked_counts(&words, 4, &[4095]), None);
+        // Each slot a different number of times, in every lane.
+        let slot = |i: usize| (i * i / 7 + i / 300) % 13;
+        let mut counts = vec![0u16; 13];
+        words = [0; 256];
+        for i in 0..4096 {
+            words[i / 16] |= (slot(i) as u64) << (i % 16 * 4);
+            counts[slot(i)] += 1;
+        }
+        let reported: Vec<u32> = counts.iter().map(|&n| u32::from(n)).collect();
+        assert_eq!(checked_counts(&words, 4, &reported), Some(counts));
+        assert_eq!(checked_counts(&[0; 256], 4, &[4096]), Some(vec![4096]));
+        let fifteen = [vec![0; 15], vec![4096]].concat();
+        assert!(checked_counts(&[u64::MAX; 256], 4, &fifteen).is_some());
     }
 
     #[test]
