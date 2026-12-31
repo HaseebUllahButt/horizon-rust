@@ -1108,20 +1108,39 @@ struct Writer<'a> {
     /// `DataOutputStream.writeFloat`/`writeDouble` (`floatToIntBits`): a NaN
     /// is written as the canonical one. The network writer keeps its bits.
     canonical_nan: bool,
-    /// Still to be written into the root compound.
-    entry: Option<RawEntry<'a>>,
 }
 impl Writer<'_> {
-    /// Writes [`Self::entry`] if its name sorts before `next`, or if nothing is `next`. Apart from
-    /// [`Self::payload`], whose stack frame every level of a deep tag pays for.
-    #[inline(never)]
-    fn entry_before(&mut self, next: Option<&JavaString>) -> Result<(), Error> {
-        let due = |e: &mut RawEntry<'_>| {
-            next.is_none_or(|next| next.0.iter().copied().gt(e.name.encode_utf16()))
-        };
-        let Some(entry) = self.entry.take_if(due) else {
-            return Ok(());
-        };
+    /// The payload of a root compound of `values` and `entry`. Apart from [`Self::payload`], whose stack
+    /// frame every level of a deep tag pays for.
+    fn compound_around(
+        &mut self,
+        values: &BTreeMap<JavaString, Tag>,
+        entry: &RawEntry<'_>,
+    ) -> Result<(), Error> {
+        if self.nodes >= self.max_nodes {
+            return Err(self.error("node limit exceeded"));
+        }
+        self.nodes += 1;
+        if self.max_depth == 0 {
+            return Err(self.error("depth limit exceeded"));
+        }
+        let mut entry = Some(entry);
+        for (name, value) in values {
+            if let Some(entry) =
+                entry.take_if(|e| name.0.iter().copied().gt(e.name.encode_utf16()))
+            {
+                self.raw_entry(entry)?;
+            }
+            self.field_header(name, value)?;
+            self.payload(value, 1, None)?;
+        }
+        if let Some(entry) = entry {
+            self.raw_entry(entry)?;
+        }
+        self.put(&[0])
+    }
+
+    fn raw_entry(&mut self, entry: &RawEntry<'_>) -> Result<(), Error> {
         if entry.nodes > self.max_nodes - self.nodes {
             return Err(self.error("node limit exceeded"));
         }
@@ -1133,6 +1152,7 @@ impl Writer<'_> {
         &mut self,
         name: Option<&JavaString>,
         tag: &Tag,
+        entry: Option<&RawEntry<'_>>,
         order: Option<&dyn WriteOrder>,
     ) -> Result<(), Error> {
         let id = tag.id();
@@ -1142,7 +1162,10 @@ impl Writer<'_> {
         {
             self.string(name)?;
         }
-        self.payload(tag, 0, order)
+        match (tag, entry) {
+            (Tag::Compound(values), Some(entry)) => self.compound_around(values, entry),
+            _ => self.payload(tag, 0, order),
+        }
     }
 
     fn error(&self, reason: &'static str) -> Error {
@@ -1321,15 +1344,9 @@ impl Writer<'_> {
                     }
                 } else {
                     for (name, value) in values {
-                        if depth == 0 {
-                            self.entry_before(Some(name))?;
-                        }
                         self.field_header(name, value)?;
                         self.payload(value, depth + 1, None)?;
                     }
-                }
-                if depth == 0 {
-                    self.entry_before(None)?;
                 }
                 self.put(&[0])?;
             }
@@ -1538,9 +1555,8 @@ fn write_entries(
         nodes: 0,
         empty_long_strings: name.is_some(),
         canonical_nan: name.is_some(),
-        entry,
     }
-    .root(name, tag, order);
+    .root(name, tag, entry.as_ref(), order);
     if result.is_err() {
         out.truncate(start);
     }
