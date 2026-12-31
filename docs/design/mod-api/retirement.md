@@ -1,31 +1,29 @@
-# Exceptional mod API retirement: proposal
+# Proposed review for retiring a published mod API
 
-This proposal is for council review. It changes no policy or authority and does not approve any
-retirement. The [published SDK promise](direction.md#what-is-published-stays) remains in force:
-published parts go only when keeping them would be wrong or unsafe, or when the vanilla code they
-stood for is gone. A deprecation window or date alone never permits removal.
+This proposal asks the council to review **one contract at a time**. It authorizes no removals.
+The [published SDK promise](direction.md#what-is-published-stays) still applies. A published part
+can go only when keeping it would be wrong or unsafe, or when the vanilla code it represented is gone.
 
-Guidance can recommend an alternative to new authors while the old API stays supported. Formal
-[deprecation](lifecycle.md#moving-a-feature-to-a-mod) also needs a concrete replacement and tests;
-it keeps the old path working. If no replacement exists, offer guidance where useful and identify
-a concrete migration authors can own if possible. Horizon need not build a replacement for a
-feature mod authors can own. Until there is a concrete migration, leave the item protected rather
-than marking it deprecated.
+Use guidance to steer new work toward a mod or shared library. Keep existing consumers working.
+[Deprecation](lifecycle.md#moving-a-feature-to-a-mod) requires a concrete, tested migration. Mod
+authors can own that code. Horizon need not maintain a replacement library. Without a workable
+migration, keep the contract protected. A deadline alone never authorizes removal.
 
-For an exceptional retirement, the proposed review record should cover:
+## Evidence for a decision
 
-- **Scope and reason:** name each published ID and Wasm call, its behavior and why the published
-  exception applies. Compare the authenticated SDK registry baseline with the candidate catalog
-  and exports; list affected consumers found, how they were found, and unknown or undiscoverable
-  consumers. A missing registry entry or an empty search is not proof of no use.
-- **Migration and notice:** describe the replacement or author-owned migration, what breaks and
-  how each known consumer can move. Notify consumer owners and record responses and unresolved
-  impacts. If no concrete migration is possible, keep the item protected.
-- **Compatibility and recovery:** test old and migrated consumers, mixed versions and dependencies,
-  and save/load behavior. Explain refusal of incompatible combinations, world backup and recovery,
-  and how to return to the last known working build without overwriting the only world copy.
-- **Decision and implementation:** obtain the applicable individual design and governance approvals,
-  with human review of the evidence and unresolved risks; record the decisions and last known working
-  build. A separate reviewed change must update the lifecycle and surface checks, references and
-  release notes for the exact approved scope. Follow [governance](../../../GOVERNANCE.md); this
-  checklist does not substitute for its decisions or permit a blanket approval.
+1. **Define the scope.** List the exact SDK IDs, Wasm calls and behavior. Explain which exception
+   applies and why guidance alone falls short. Keep unrelated contracts in separate decisions.
+2. **Measure the impact.** Compare identical registry packages on the baseline and proposed builds.
+   Separate new failures, existing failures, required dependencies and unknowns. Include older
+   installed versions and private use where known. An empty registry search cannot establish safety.
+3. **Give authors time to migrate.** Publish a working example, contact known owners and record
+   the notice date, their responses and remaining blockers. Set a review date that respects the
+   [stability windows](../../api/stability.md#stability-levels). Keep the old path working throughout.
+4. **Prove recovery.** Test old, migrated and mixed mod sets. Save, reload and verify world contents.
+   Demonstrate that a failed upgrade leaves the last working game, mods, settings and matching save
+   playable together. Refuse incompatible combinations before opening the original world.
+5. **Record the decision.** Link the independent design review and the specific
+   [council decision](../../../GOVERNANCE.md#43-which-threshold-applies), including outstanding risks,
+   the last working build and recovery instructions. A separate reviewed PR must update the lifecycle
+   and surface checks for only the approved IDs, plus references and release notes. Keep the existing
+   checks in force until then.
