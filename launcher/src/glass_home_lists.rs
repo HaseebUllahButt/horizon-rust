@@ -428,7 +428,7 @@ impl Launcher {
                     this.sign_in_to_play();
                     cx.notify();
                 }))
-        } else if self.can_join_selected() && !offline {
+        } else if self.can_start_selected() && !offline {
             join.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.quick_play("--server", ip.clone());
                 cx.notify();

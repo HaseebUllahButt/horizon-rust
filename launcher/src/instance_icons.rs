@@ -1,6 +1,6 @@
 //! What an instance's icon shows (plan R8): its own picture (one the player chose, or its
-//! modpack's icon) first; else the block or colour chosen in its dialog; else its mark: the loader
-//! it plays with, the grass block for plain Minecraft, Horizon's own for Horizon. The letter tile
+//! modpack's icon) first; else the block or colour chosen in its dialog; else its mark: a ported
+//! modpack's loader, Horizon's own otherwise. The letter tile
 //! is the last resort. Each is decoded once per size and kept in `Instances::icons`.
 use super::*;
 use gpui::RenderImage;
@@ -14,7 +14,7 @@ const FABRIC: &[u8] = include_bytes!("../assets/logos/fabric.png");
 const QUILT: &[u8] = include_bytes!("../assets/logos/quilt.png");
 const NEOFORGE: &[u8] = include_bytes!("../assets/logos/neoforge.png");
 const FORGE: &[u8] = include_bytes!("../assets/logos/forge.png");
-/// Vanilla's mark: our own grass block (`tools/launcher_grass_block.py`), not Mojang's art.
+/// Offered as an icon: our own grass block (`tools/launcher_grass_block.py`), not Mojang's art.
 pub(super) const GRASS: &[u8] = include_bytes!("../assets/logos/grass-block.png");
 /// Horizon's mark (`docs/media/brand/icon.svg`), as the icon theme holds it.
 const MARK: &[u8] = include_bytes!("../../packaging/icons/hicolor/256x256/apps/horizon.png");
@@ -42,23 +42,13 @@ impl Launcher {
         instance: &Instance,
         size: f32,
     ) -> Option<Arc<RenderImage>> {
-        let loader = match instance.kind {
-            InstanceKind::Port => {
-                let slug = &instance.id["port:".len()..];
-                let pack = self.packs.iter().find(|p| p.slug == slug);
-                pack.map(|p| p.pack.loader.to_ascii_lowercase())
+        if instance.kind == InstanceKind::Port {
+            let slug = &instance.id["port:".len()..];
+            let pack = self.packs.iter().find(|p| p.slug == slug);
+            let loader = pack.map(|p| p.pack.loader.to_ascii_lowercase());
+            if let Some(loader) = loader.filter(|l| LOADERS.contains(&l.as_str())) {
+                return self.loader_logo(&loader, size);
             }
-            _ => instance
-                .java
-                .as_ref()
-                .and_then(|j| j.loader.as_ref())
-                .map(|l| l.kind.id().to_string()),
-        };
-        if let Some(loader) = loader.filter(|l| LOADERS.contains(&l.as_str())) {
-            return self.loader_logo(&loader, size);
-        }
-        if instance.java.is_some() {
-            return self.grass_mark(size);
         }
         self.icon_image("mark:horizon".into(), size, false, || Some(MARK.to_vec()))
     }

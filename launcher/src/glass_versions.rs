@@ -152,7 +152,7 @@ impl Launcher {
         self.instances
             .list
             .iter()
-            .filter(|i| i.java.is_none() && self.version_of(i).map(String::as_str) == Some(tag))
+            .filter(|i| self.version_of(i).map(String::as_str) == Some(tag))
             .map(|i| i.name.as_str())
             .collect()
     }

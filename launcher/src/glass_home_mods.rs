@@ -218,13 +218,12 @@ impl Launcher {
                     ),
             ),
         );
-        let native = self.mods.java.is_none()
-            && self.instance_mods.list.iter().any(|r| {
-                r.native_id().is_some()
-                    || r.entry
-                        .as_ref()
-                        .is_some_and(|e| native_status::is_native_file(&e.file))
-            });
+        let native = self.instance_mods.list.iter().any(|r| {
+            r.native_id().is_some()
+                || r.entry
+                    .as_ref()
+                    .is_some_and(|e| native_status::is_native_file(&e.file))
+        });
         body = body.children(native.then(|| self.native_build(cx)).flatten());
         // Mods the last build left out stay installed: the build says which, and why.
         let left_out = if native {
@@ -713,13 +712,10 @@ impl Launcher {
                 horizon_launcher::browser::installed::forget_missing(&home, e),
                 &row.name,
             ),
-            (_, Some(e)) => match self.mods.java {
-                Some(_) => {
-                    horizon_launcher::browser::java_instance::remove(&home, &e.project).map(|_| ())
-                }
-                None => horizon_launcher::browser::installed::remove(&home, &e.project).map(|_| ()),
-            },
-            _ => std::fs::remove_file(home.join(row.actual_file())).map_err(|e| e.to_string()),
+            (_, Some(e)) => {
+                horizon_launcher::browser::installed::remove(&home, &e.project).map(|_| ())
+            }
+            _ => std::fs::remove_file(home.join(&row.file)).map_err(|e| e.to_string()),
         }
     }
 

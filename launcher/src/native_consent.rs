@@ -107,7 +107,8 @@ pub(super) enum PendingConsent {
 }
 
 impl PendingConsent {
-    /// The default instance in the preview and isolated consent tests.
+    /// The default instance, in the consent tests.
+    #[cfg(test)]
     pub(super) fn build(mods: Vec<NamedMod>, home: PathBuf) -> Self {
         Self::build_for(
             mods,

@@ -114,7 +114,7 @@ impl Launcher {
         if self.picker.builds.busy() {
             return;
         }
-        let Some(instance) = self.selected_instance().filter(|i| i.java.is_none()) else {
+        let Some(instance) = self.selected_instance() else {
             self.picker.builds.invalidate();
             return;
         };
@@ -162,11 +162,7 @@ impl Launcher {
             );
             return;
         }
-        let Some(instance) = self
-            .selected_instance()
-            .filter(|i| i.id == id && i.java.is_none())
-            .cloned()
-        else {
+        let Some(instance) = self.selected_instance().filter(|i| i.id == id).cloned() else {
             return;
         };
         if self.held_waits_for_game(id) {
@@ -344,9 +340,7 @@ impl Launcher {
         below: f32,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let instance = self
-            .selected_instance()
-            .filter(|i| self.picker.open && i.java.is_none())?;
+        let instance = self.selected_instance().filter(|_| self.picker.open)?;
         let t = self.theme;
         let mut rows = div().id("pick-list").max_h(px(240.)).overflow_y_scroll();
         for choice in self.version_choices() {

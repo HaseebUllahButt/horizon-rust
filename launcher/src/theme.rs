@@ -52,7 +52,6 @@ pub struct Theme {
     pub side: Hsla,
     pub raised: Hsla,
     pub well: Hsla,
-    pub face: Hsla,
     /// The night look's own tokens (the sky, plates with their opacity), for rebuilt screens.
     pub night: Night,
     /// The accent this look was built from, before the glass look's mixes.
@@ -240,7 +239,6 @@ impl Theme {
             warn: c(if dark { WARN } else { 0xb45309 }),
             raised: white(fill::ROW_HOVER),
             well: white(fill::FIELD),
-            face: c(look.accent),
             look,
             accent_choice: accent,
             ..self
@@ -265,7 +263,6 @@ impl Theme {
             side: c(p.side),
             raised: c(p.raised),
             well: c(p.well),
-            face: c(p.face),
             night,
             accent_choice: accent,
             dark: p.dark,

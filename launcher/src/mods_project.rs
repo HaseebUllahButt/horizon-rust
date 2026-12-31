@@ -214,15 +214,10 @@ struct FilterSections {
 }
 
 impl FilterSections {
-    fn for_browse(source: SourceId, kind: PackKind, java: bool, everything: bool) -> Self {
+    fn for_browse(source: SourceId, kind: PackKind, everything: bool) -> Self {
         match (source, kind) {
             (SourceId::Horizon, _) => Self {
                 tags: true,
-                ..Self::default()
-            },
-            (_, _) if java => Self {
-                environment: kind == PackKind::Mod,
-                group_categories: kind == PackKind::ResourcePack,
                 ..Self::default()
             },
             (SourceId::Modrinth, PackKind::ResourcePack) => Self {
@@ -633,12 +628,7 @@ impl Launcher {
         }
         let f = f.clone();
         let kind = self.mods.kind;
-        let sections = FilterSections::for_browse(
-            self.mods.source(),
-            kind,
-            self.mods.java_for(kind).is_some(),
-            self.mods.everything,
-        );
+        let sections = FilterSections::for_browse(self.mods.source(), kind, self.mods.everything);
         let Some(tags) = self.mods_tags().cloned() else {
             return Some(caps(tr("Loading filters")).text_color(t.muted));
         };
@@ -1083,37 +1073,9 @@ impl Launcher {
             page = page.child(what);
         }
         if let Some(Ok(d)) = &details {
-            // For Java instances, prefer the dependencies of the version the instance will
-            // actually install once versions have loaded, enriching names from `d.dependencies`.
-            let java_deps: Vec<Dependency>;
-            let effective_deps = if let Some(about) = self.mods.about(&p) {
-                about.dependencies.as_slice()
-            } else if let (Some(target), Some(Ok(list))) =
-                (self.mods.java.as_ref(), versions.as_ref())
-            {
-                let raw: Vec<browser::Version> = list.iter().map(|v| v.version.clone()).collect();
-                if let Some(picked) = target.pick(p.kind, &raw) {
-                    java_deps = picked
-                        .dependencies
-                        .iter()
-                        .map(|dep| {
-                            let mut dep = dep.clone();
-                            if dep.name.is_none() {
-                                dep.name = d
-                                    .dependencies
-                                    .iter()
-                                    .find(|known| known.id == dep.id)
-                                    .and_then(|known| known.name.clone());
-                            }
-                            dep
-                        })
-                        .collect();
-                    &java_deps[..]
-                } else {
-                    &d.dependencies[..]
-                }
-            } else {
-                &d.dependencies[..]
+            let effective_deps = match self.mods.about(&p) {
+                Some(about) => about.dependencies.as_slice(),
+                None => &d.dependencies[..],
             };
             if !effective_deps.is_empty() && (p.source != SourceId::Horizon || tab != Tab::Versions)
             {

@@ -49,8 +49,6 @@ pub(super) struct InstanceDialog {
     pub(super) picture: Option<Option<instance_icons::Chosen>>,
     pub(super) error: Option<String>,
     pub(super) busy: bool,
-    /// Horizon, or the Java game it plays.
-    pub(super) java: new_instance::JavaChoice,
     /// The Horizon version it keeps (`Instance::version`); None follows the launcher's.
     pub(super) pin: Option<String>,
     /// The loader logo `picture` was made from, when it was one.
@@ -59,8 +57,6 @@ pub(super) struct InstanceDialog {
     pub(super) discarding: bool,
     /// Duplicate is copying this instance.
     pub(super) copying: bool,
-    /// A Java instance's maximum memory as set in the sheet, kept with Save: None until changed.
-    pub(super) memory: Option<u32>,
 }
 
 /// The instances and their icons as images, kept between frames.
@@ -79,8 +75,6 @@ pub(super) struct Instances {
     delete_error: Option<String>,
     /// Textures, pictures and marks as images, by name and size in device pixels.
     pub(super) icons: HashMap<(String, u32), Option<Arc<RenderImage>>>,
-    /// Mojang's versions, for a new Java instance.
-    pub(super) versions: new_instance::VersionList,
 }
 
 impl Instances {
@@ -194,8 +188,7 @@ impl Launcher {
     pub(crate) fn open_version_list(&mut self) {
         let horizon = self
             .selected_instance()
-            .filter(|i| i.java.is_none())
-            .or_else(|| self.instances.list.iter().find(|i| i.java.is_none()))
+            .or_else(|| self.instances.list.first())
             .cloned();
         self.go(Page::Play);
         match horizon {
@@ -211,10 +204,8 @@ impl Launcher {
         self.older_versions = false;
         // Each instance's sheet opens at its top.
         self.sheet_scroll = Scrollbar::default();
-        // The hook fields start again from the saved instance, not from what was left typed, and
-        // so does the memory box.
+        // The hook fields start again from the saved instance, not from what was left typed.
         self.launch = None;
-        self.memory_slider.forget_typing();
         let editing_one = editing.is_some();
         let (name, group) = editing
             .as_ref()
@@ -222,57 +213,29 @@ impl Launcher {
             .unwrap_or_default();
         self.servers.text(Field::InstanceName).set(name);
         self.servers.text(Field::InstanceGroup).set(group);
-        let game = editing
-            .as_ref()
-            .and_then(|i| i.java.clone())
-            .unwrap_or_default();
-        let (width, height) = game
-            .window
-            .map(|(w, h)| (w.to_string(), h.to_string()))
-            .unwrap_or_default();
         let args = editing
             .as_ref()
             .map(|i| i.launch.game_args(&self.settings.game_args).to_string())
             .unwrap_or_default();
         self.servers.text(Field::GameArgs).set(args);
-        self.servers.text(Field::JavaArgs).set(game.jvm_args);
-        self.servers.text(Field::WindowWidth).set(width);
-        self.servers.text(Field::WindowHeight).set(height);
         self.servers.focus_soon = Some(Field::InstanceName);
-        // What it plays now: Edit can switch it (`instances::switch`).
-        let java = match editing.as_ref().and_then(|i| i.java.as_ref()) {
-            None => Default::default(),
-            Some(j) => new_instance::JavaChoice {
-                kind: match &j.loader {
-                    Some(_) => new_instance::NewKind::Modded,
-                    None => new_instance::NewKind::Vanilla,
-                },
-                loader: j
-                    .loader
-                    .as_ref()
-                    .map_or(horizon_launcher::loaders::Kind::Fabric, |l| l.kind),
-                version: Some(j.minecraft.clone()),
-                ..Default::default()
-            },
-        };
         self.instances.dialog = Some(InstanceDialog {
             icon: editing.as_ref().and_then(|i| i.icon.clone()),
             pin: editing.as_ref().and_then(|i| i.version.clone()),
             logo: None,
             discarding: false,
             copying: false,
-            memory: None,
             picture: None,
             editing: editing.map(|i| i.id),
             copy: false,
             error: None,
             busy: false,
-            java,
         });
         self.servers.text(Field::InstanceVersion).set(String::new());
         // A new one starts with the name it would get ("My Horizon"), until the player types one.
         if !editing_one {
-            self.change(|_| {});
+            let name = self.default_name();
+            self.servers.text(Field::InstanceName).set(name);
         }
     }
 
@@ -306,6 +269,15 @@ impl Launcher {
         }
     }
 
+    /// The name a new instance gets when none is typed: "My Horizon", numbered past the ones
+    /// already taken.
+    fn default_name(&self) -> String {
+        let taken: Vec<&str> = (self.instances.list.iter().map(|i| i.name.as_str()))
+            .chain(self.instances.removed.as_deref())
+            .collect();
+        free_name(tr("My Horizon").to_string(), &taken)
+    }
+
     /// Creates or changes the instance as the dialog says. A copy can be gigabytes of worlds, so
     /// the work runs in the background.
     pub(super) fn save_instance(&mut self, cx: &mut Context<Self>) {
@@ -337,52 +309,15 @@ impl Launcher {
         let selected = self.selected_instance().map(|i| i.id.clone());
         let name = self.servers.value(Field::InstanceName).trim().to_string();
         let group = Some(self.servers.value(Field::InstanceGroup).to_string());
-        // A Java instance's arguments and window (the sheet's Launch): both sizes or neither.
-        let jvm_args = self.servers.value(Field::JavaArgs).trim().to_string();
         // Game arguments are kept only once edited, so an untouched instance keeps following
         // the shared line.
         let game_args = self.servers.value(Field::GameArgs).trim().to_string();
         let game_args = edited_id
             .as_deref()
             .and_then(|id| self.instances.list.iter().find(|i| i.id == id))
-            .filter(|i| i.java.is_none())
             .filter(|i| i.launch.game_args(&self.settings.game_args).trim() != game_args)
             .map(|_| game_args);
-        let window = match validate_window(
-            self.servers.value(Field::WindowWidth),
-            self.servers.value(Field::WindowHeight),
-        ) {
-            Ok(window) => window,
-            Err(()) => {
-                if let Some(d) = &mut self.instances.dialog {
-                    d.error = Some(tr("Window size: enter both width and height as positive whole numbers, or leave both empty.").into());
-                }
-                return;
-            }
-        };
         let download = self.draft_download();
-        // An edited instance switched to another game (`instances::switch`).
-        let switch_to = self
-            .instances
-            .dialog
-            .as_ref()
-            .and_then(|d| d.editing.as_ref())
-            .and_then(|id| self.instances.list.iter().find(|i| &i.id == id))
-            .filter(|i| i.kind == InstanceKind::Own)
-            .and_then(|i| {
-                self.draft_plays(i)
-                    .filter(|to| *to != instances::Plays::of(i))
-            });
-        // Maximum memory as the box holds it, typed or not; text that isn't a size stops Save.
-        let Ok(memory) = self.sheet_memory() else {
-            if let Some(d) = &mut self.instances.dialog {
-                d.error = Some(
-                    tr("Maximum memory: enter a whole number of MB, or leave it empty for the default.")
-                        .into(),
-                );
-            }
-            return;
-        };
         let Some(d) = self.instances.dialog.as_mut().filter(|d| !d.busy) else {
             return;
         };
@@ -397,46 +332,17 @@ impl Launcher {
         let copy = selected.filter(|_| d.copy);
         // The picture choice this save keeps: once kept, it is no longer an unsaved edit.
         let sent_picture = picture.clone();
-        // The Horizon version is Horizon's instances' alone: a Java one plays its own game.
-        let plays_horizon = d.java.kind == new_instance::NewKind::Horizon;
-        // A new Java instance: what it plays, and its name when none is typed.
-        let java = (editing.is_none() && d.java.kind != new_instance::NewKind::Horizon)
-            .then(|| d.java.clone());
-        let minecraft = java.as_ref().map(|j| {
-            j.minecraft(match &self.instances.versions {
-                new_instance::VersionList::Ready(v) => Some(v),
-                _ => None,
-            })
-        });
         let Some(d) = self.instances.dialog.as_mut() else {
             return;
         };
-        let download =
-            download.filter(|release| plays_horizon && !self.removing.contains(&release.tag));
-        let (java, name) = match (java, minecraft) {
-            (Some(_), Some(None)) => {
-                d.error = Some(tr("Mojang's version list isn't here yet.").into());
-                return;
-            }
-            (Some(j), Some(Some(mc))) => {
-                let name = if name.is_empty() {
-                    j.default_name(&mc)
-                } else {
-                    name
-                };
-                (Some((j, mc)), name)
-            }
-            _ => (None, name),
-        };
+        let download = download.filter(|release| !self.removing.contains(&release.tag));
         d.busy = true;
         d.error = None;
         let downloading = download.as_ref().map(|release| release.tag.clone());
         let task = cx.background_executor().spawn(async move {
-            let switch_to = switch_to.map(new_instance::with_loader).transpose()?;
-            let id = match (editing, java) {
-                (Some(id), _) => id,
-                (None, Some((j, mc))) => new_instance::create_java(&j, &name, &mc)?.id,
-                (None, None) => {
+            let id = match editing {
+                Some(id) => id,
+                None => {
                     instances::create_with_installation(
                         &name,
                         copy.as_deref(),
@@ -456,9 +362,6 @@ impl Launcher {
                 )?;
             }
             instances::edit_installation(&id, downloading.as_deref(), |m| {
-                if let Some(game) = switch_to {
-                    game.apply_to(m);
-                }
                 m.name = Some(name);
                 m.group = group;
                 m.icon = icon;
@@ -468,16 +371,7 @@ impl Launcher {
                 if game_args.is_some() {
                     m.launch.game_args = game_args;
                 }
-                if let Some(game) = m.java.as_mut().filter(|_| edited) {
-                    game.jvm_args = jvm_args;
-                    game.window = window;
-                    if let Some(memory) = memory {
-                        game.memory_mb = Some(memory);
-                    }
-                }
-                if plays_horizon {
-                    m.version = pin;
-                }
+                m.version = pin;
             })
         });
         cx.spawn(async move |this, cx| {
@@ -710,38 +604,38 @@ pub(super) fn initial(name: &str) -> String {
         .to_string()
 }
 
-/// Validate the two fields together, without treating an invalid edit as an empty size.
-fn validate_window(width: &str, height: &str) -> Result<Option<(u32, u32)>, ()> {
-    let (width, height) = (width.trim(), height.trim());
-    if width.is_empty() && height.is_empty() {
-        return Ok(None);
+/// `base`, or "base 2", "base 3"… when an instance already has it (names ignore case, as
+/// `instances::create` does).
+fn free_name(base: String, taken: &[&str]) -> String {
+    let free = |n: &String| !taken.iter().any(|t| instances::folded_name_eq(t, n));
+    if free(&base) {
+        return base;
     }
-    let width = width.parse::<u32>().map_err(|_| ())?;
-    let height = height.parse::<u32>().map_err(|_| ())?;
-    if width == 0 || height == 0 {
-        return Err(());
-    }
-    Ok(Some((width, height)))
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(free)
+        .unwrap_or(base)
 }
 
 #[cfg(test)]
-mod window_tests {
-    use super::validate_window;
+mod tests {
+    use super::free_name;
 
     #[test]
-    fn window_size_requires_two_positive_dimensions_or_two_empty_fields() {
-        assert_eq!(validate_window("", " "), Ok(None));
-        assert_eq!(validate_window(" 1280", "720 "), Ok(Some((1280, 720))));
-        for (width, height) in [
-            ("", "720"),
-            ("1280", ""),
-            ("0", "720"),
-            ("1280", "0"),
-            ("wide", "720"),
-            ("1280", "1.5"),
-            ("4294967296", "720"),
-        ] {
-            assert_eq!(validate_window(width, height), Err(()));
-        }
+    fn a_default_name_skips_the_ones_taken() {
+        assert_eq!(free_name("My Horizon".into(), &["Horizon"]), "My Horizon");
+        assert_eq!(
+            free_name("My Horizon".into(), &["my horizon", "My Horizon 2"]),
+            "My Horizon 3"
+        );
+        assert_eq!(
+            free_name("Мой Horizon".into(), &["мой Horizon"]),
+            "Мой Horizon 2"
+        );
+        // Taken names include the removed instance's reserved name as well.
+        assert_eq!(
+            free_name("Мой Horizon".into(), &["мой Horizon", "МОЙ HORIZON 2"]),
+            "Мой Horizon 3"
+        );
     }
 }

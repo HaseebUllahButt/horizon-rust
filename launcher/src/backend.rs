@@ -23,7 +23,6 @@ pub const REPO: &str = "horizon-rust/horizon";
 pub fn issues_url() -> String {
     horizon_addresses::ISSUES.to_owned()
 }
-pub const README_URL: &str = horizon_addresses::LAUNCHER_README;
 /// The players' page on connecting an AI agent (https://playhorizon.dev/docs/agents).
 pub const AGENT_DOCS_URL: &str = "https://playhorizon.dev/docs/agents";
 /// This launcher's version: the release workflow sets `HORIZON_LAUNCHER_VERSION` from the
@@ -76,7 +75,7 @@ mod release_assets;
 mod release_notes;
 pub use play_step_log::{format_play_duration, play_step, PlayStepFailure, PlayStepTimer};
 pub use release_assets::PLATFORMS;
-pub use release_notes::{markdown_to_text, notes_summary};
+pub use release_notes::markdown_to_text;
 
 /// `a == b`, in a const context.
 const fn same(a: &str, b: &str) -> bool {
@@ -498,16 +497,6 @@ pub(crate) fn agent(url: &str) -> ureq::Agent {
         url,
     )
     .build()
-}
-
-/// A file's body, from the network as the launcher reaches it.
-pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
-    get(url)?
-        .into_reader()
-        .read_to_end(&mut body)
-        .map_err(|e| e.to_string())?;
-    Ok(body)
 }
 
 pub(crate) fn get(url: &str) -> Result<ureq::Response, String> {
@@ -1787,22 +1776,6 @@ fn sounds_in(resources: &Path) -> bool {
     resources.join("assets/minecraft/sounds.json").is_file()
 }
 
-/// What the Play page says of a version's resources.
-pub fn resources_summary(prepared: bool, sounds: bool, version: &str) -> String {
-    match (prepared, sounds) {
-        (false, _) => trf(
-            "Not prepared. Horizon needs the files of your own Minecraft {version}.",
-            &[("version", version)],
-        ),
-        (true, true) => trf("Prepared for Minecraft {version}", &[("version", version)]),
-        (true, false) => trf(
-            "Prepared for Minecraft {version}, without its sounds: the game will be silent. \
-             Prepare again to copy them from your Minecraft install.",
-            &[("version", version)],
-        ),
-    }
-}
-
 /// Whether the resources `from` prepared are the ones preparing `to` would make: both pin the same
 /// Minecraft jars (research-lock.json) and their preparers make the same output. A preparer
 /// declares what it makes with `OUTPUT_VERSION` (crates/horizon-prepare/src/lib.rs, whose sources
@@ -2781,118 +2754,6 @@ fn download_for_owner(
         Err(e) if verified => OwnerDownload::Failed(e),
         Err(e) => OwnerDownload::Unavailable(e),
     }
-}
-
-/// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
-/// Horizon's own game folder, in the official launcher's layout, for an account that owns the
-/// game (asked again now). Returns that folder.
-pub fn download_version_for_owner(
-    id: &str,
-    manifest_sha1: &str,
-    log: &dyn Fn(String),
-) -> Result<PathBuf, String> {
-    let dir = data_dir().join("minecraft");
-    let fetch = crate::downloads::install_metadata;
-    let pins = sources::Pins::for_version(id, manifest_sha1);
-    download_for_owner(&pins, &dir, &fetch, &mojang::CANCEL, log)
-        .into_result()
-        .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
-    Ok(dir)
-}
-
-/// The command that starts a Java instance's Minecraft, for an account that owns the game: its
-/// version downloaded from Mojang the first time (then it starts offline too), the Java it needs
-/// (the instance's own, else one found here, else Mojang's, downloaded), and the game in the
-/// instance's folder. The caller wraps it (`launch::wrap`) and never logs it: it holds the token.
-/// A Java instance's game, ready to start; `server` (`host[:port]`) is joined once it has.
-pub fn java_game(
-    instance: &crate::instances::Instance,
-    server: Option<&str>,
-    log: &dyn Fn(String),
-) -> Result<Command, String> {
-    let game = instance.java.as_ref().ok_or_else(|| {
-        format!(
-            "{} plays Horizon, not Minecraft: Java Edition",
-            instance.name
-        )
-    })?;
-    let player = account::java_player()?;
-    let minecraft = data_dir().join("minecraft");
-    let id = mojang::relative(&game.minecraft)?;
-    let natives = minecraft.join("natives").join(&id);
-    // Each version and loader profile is fetched once; it then starts offline too.
-    let downloaded = |id: &str| -> Result<PathBuf, String> {
-        Ok(minecraft
-            .join("versions")
-            .join(mojang::relative(id)?)
-            .join(".downloaded"))
-    };
-    let marker = downloaded(&game.minecraft)?;
-    if !marker.is_file() {
-        let listed = crate::minecraft_versions::load()?;
-        let version = listed.find(&game.minecraft)?;
-        download_version_for_owner(&version.id, &version.sha1, log)?;
-        fs::write(&marker, "").map_err(|e| format!("{}: {e}", marker.display()))?;
-    }
-    // The Java the game needs, which also runs a loader's installer.
-    let file = |id: &str| -> Result<PathBuf, String> {
-        Ok(minecraft
-            .join("versions")
-            .join(mojang::relative(id)?)
-            .join(format!("{id}.json")))
-    };
-    let vanilla = crate::java_launch::read(&file(&game.minecraft)?)?;
-    let need = crate::java::Need::of(&crate::java_launch::resolve(vanilla, &minecraft)?);
-    let found = crate::java::pick(
-        &need,
-        game.home.as_deref(),
-        &crate::java::mojang_runtimes(&crate::java::runtimes_dir()),
-        &crate::java::installed(),
-    )?;
-    let runtime = match found {
-        Some(runtime) => runtime,
-        None => {
-            log(format!("Downloading Java {} from Mojang", need.major));
-            crate::java::install(&need, log)?
-        }
-    };
-    let mut start = game.minecraft.clone();
-    if let Some(loader) = &game.loader {
-        start = loader.kind.profile_id(&loader.version, &game.minecraft);
-        let marker = downloaded(&start)?;
-        if !marker.is_file() {
-            start = crate::loaders::install(
-                loader,
-                &game.minecraft,
-                &minecraft,
-                &runtime.java(),
-                &get_bytes,
-                log,
-            )?;
-            fs::write(downloaded(&start)?, "").map_err(|e| e.to_string())?;
-        }
-    }
-    let version =
-        crate::java_launch::resolve(crate::java_launch::read(&file(&start)?)?, &minecraft)?;
-    let jvm_args = split_args(&game.jvm_args);
-    fs::create_dir_all(&instance.home).map_err(|e| format!("{}: {e}", instance.home.display()))?;
-    crate::java_launch::command(
-        &version,
-        &crate::java_launch::Launch {
-            minecraft: &minecraft,
-            game_dir: &instance.home,
-            natives: &natives,
-            java: &runtime.java(),
-            memory_mb: game
-                .memory_mb
-                .unwrap_or(crate::instances::DEFAULT_MEMORY_MB),
-            jvm_args: &jvm_args,
-            player: &player,
-            os: crate::java_launch::os_name(),
-            window: game.window,
-            server,
-        },
-    )
 }
 
 /// What [`download_for_owner`] does with the owner gate's answer: Mojang's files only for its
@@ -5807,7 +5668,6 @@ pub enum Told {
     Ended,
 }
 
-pub use crate::run_leases::control::startup_cleanup;
 pub use play_log::{prepare_command, starting, RuntimeGuard};
 
 /// Spawn a terminal-attached game through the same lifetime protocol as GUI launches.
@@ -5832,6 +5692,16 @@ mod java_tests;
 mod tests {
     use super::*;
     use crate::test_lock::poison_lock;
+
+    /// A file's body, from the network as the launcher reaches it.
+    fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+        let mut body = Vec::new();
+        get(url)?
+            .into_reader()
+            .read_to_end(&mut body)
+            .map_err(|e| e.to_string())?;
+        Ok(body)
+    }
 
     #[test]
     fn release_notes_are_the_games_and_launchers_newest_first() {
@@ -6904,30 +6774,6 @@ pub fn {f}("
         assert!(error.contains(&base), "{error}");
         fs::remove_dir_all(&native_dir).unwrap();
         assert!(!crate::native_mods::resource_dependents(&base));
-    }
-
-    #[test]
-    fn resources_without_sounds_are_reported() {
-        let dir = std::env::temp_dir().join(format!("horizon-no-sounds-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("assets/minecraft/textures")).unwrap();
-        fs::write(dir.join(RESOURCES_MANIFEST), "{}").unwrap();
-        assert!(!sounds_in(&dir));
-        fs::write(dir.join("assets/minecraft/sounds.json"), "{}").unwrap();
-        assert!(sounds_in(&dir));
-        fs::remove_dir_all(&dir).unwrap();
-
-        assert_eq!(
-            resources_summary(true, true, "26.3"),
-            "Prepared for Minecraft 26.3"
-        );
-        let silent = resources_summary(true, false, "26.3");
-        assert!(silent.contains("without its sounds") && silent.contains("Prepare again"));
-        // Not prepared says only that, sounds or not.
-        assert_eq!(
-            resources_summary(false, false, "26.3"),
-            resources_summary(false, true, "26.3")
-        );
     }
 
     #[test]

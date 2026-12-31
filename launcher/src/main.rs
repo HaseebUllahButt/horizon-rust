@@ -41,9 +41,7 @@ mod glass_home_mods;
 mod glass_home_packs;
 mod glass_home_tabs;
 mod glass_instance;
-mod glass_instance_java;
 mod glass_instance_versions;
-mod glass_mod_states;
 mod glass_resume;
 mod glass_settings;
 mod glass_sheet;
@@ -79,7 +77,6 @@ mod multiplayer_page;
 mod native_consent;
 mod native_log_page;
 mod native_registry_consent;
-mod new_instance;
 mod owner_page;
 mod packs_page;
 mod pad_nav;
@@ -97,7 +94,6 @@ mod servers_page;
 mod setup_page;
 mod shell;
 mod shortcut_page;
-mod specimen;
 mod sticky;
 mod switch_page;
 #[cfg(test)]
@@ -563,8 +559,7 @@ struct Launcher {
     owner: Option<bool>,
     /// Play was refused (or Home's Sign in pressed): the owner gate's screen is open.
     owner_screen_open: bool,
-    /// The game is waiting for its session (a token renewal), or a Java instance for its files
-    /// and Java (`start_java`), before it starts.
+    /// The game is waiting for its session (a token renewal) before it starts.
     starting_client: Option<String>,
     /// The instance that start is for, whatever is selected by the time it ends.
     starting_instance: Option<String>,
@@ -635,8 +630,6 @@ struct Launcher {
     list_menu: Option<(SharedString, bool)>,
     /// The selected instance's mods, for Home's Mods tab (`instance_mods.rs`).
     instance_mods: instance_mods::InstanceMods,
-    /// Debug-build previews of the native mod states (`glass_mod_states.rs`).
-    mod_preview: glass_mod_states::Preview,
     /// Modrinth projects' icon URLs (`instance_mods.rs`).
     project_icons: instance_mods::ProjectIcons,
     play_pressed: Option<Instant>,
@@ -695,7 +688,6 @@ struct Launcher {
     export: Option<export_page::ExportPanel>,
     launch: Option<launch_page::LaunchPanel>,
     /// The memory row on Home.
-    memory_slider: launch_page::MemorySlider,
     importing: import_page::Importing,
     console: console_page::Console,
     /// What the window did when the game started (`while_playing.rs`).
@@ -1053,7 +1045,6 @@ mod tests {
             played: Duration::ZERO,
             last_played: None,
             launch: Default::default(),
-            java: None,
         };
         let mut instances = [
             make("inst-1", "Horizon", Kind::Default),

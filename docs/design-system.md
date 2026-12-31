@@ -213,7 +213,7 @@ Light); `tokens.css` carries them as `--night-*`. The game's menus don't use it.
   (`UNCARDED_STOPS`): the sunset is too bright for light text. A plate cuts each corner in two 4 px
   steps (`PIXEL_CORNER`), like the art, and its stroke follows the steps. The main action cuts one
   step; other controls round at 8 (at 1x a step vanishes on a pale fill and looks notched on a thin
-  ring: compared in the specimen).
+  ring).
 - **One accent.** `accent` fills the one main action (Play, Create, Install) and progress;
   `accent_hi` is the accent as text and the 2 px focus ring. Everything else is ink on plates.
 - **Bricolage Grotesque** (SIL OFL 1.1, `fonts/OFL-BricolageGrotesque.txt`), cut from upstream's
@@ -253,8 +253,6 @@ Light); `tokens.css` carries them as `--night-*`. The game's menus don't use it.
   in whole texels on a half-second beat, so it asks for two frames a second at most;
   `HORIZON_LAUNCHER_MOTION=off` stills it, `always` keeps it moving unfocused (for recordings).
 - **Copy says what happens** ("Downloads 26.4.1 and Java 25, about 600 MB"), never praises.
-- The specimen (`HORIZON_LAUNCHER_PAGE=specimen horizon-launcher`) draws the type and colours in the
-  launcher itself.
 - **The frame** (`launcher/src/shell.rs`): the sidebar is one plate from the window's top to its
   bottom (the wordmark, instances by group, servers, the launcher's version); the top bar over the
   pages has no plate, only a rule. A selected row or tab sits on `card_hi` cut in steps (two for
@@ -343,8 +341,7 @@ as `--glass-*`.
 - **OpenType features**: Apply `glass_ui::tabular` (OpenType `tnum` in GPUI) or
   `font-variant-numeric: tabular-nums` (CSS) to live numbers — percentages, timers, download
   counts and telemetry — so adjacent words and progress bars stay still as digits change, without
-  switching to monospace when a font lacks `tnum`. Theme and font authors can check custom UI
-  fonts in `HORIZON_LAUNCHER_PAGE=specimen` to see whether digits stay aligned, and use GPUI's
+  switching to monospace when a font lacks `tnum`. Theme and font authors can use GPUI's
   `.font_features(...)` for other OpenType features (`case`, `liga`, `frac`) in bundled TrueType
   fonts.
 - **Proxy field** (Settings → Network): the address uses the full padded width of the

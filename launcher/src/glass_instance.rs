@@ -1,34 +1,21 @@
 //! The instance dialog in the glass look (the mockup's `InstanceModal`, horizon-site
 //! `components/launcher/instance-modal.tsx`): one plate round at 28 over the dimmed page. On the
-//! left, what the instance will be (its icon, name and what it plays) and its kind; on the right,
+//! left, what the instance will be (its icon, name and what it plays); on the right,
 //! what it plays, its name and group, and its icon; Cancel and Create at the foot. Dark
 //! appearance only: the light look keeps `instance_dialog`.
 use super::*;
 use crate::glass_ui::{self as ui, white};
 use horizon_launcher::instances::{self, Icon, Instance};
-use horizon_launcher::loaders::Kind as Loader;
 use horizon_theme::glass::{fill, ink, radius};
-use new_instance::{NewKind, VersionList};
 use servers_page::Field;
 use std::sync::Arc;
 
-/// The loaders Prism Launcher offers, in the mockup's order. Those `loaders::Kind` can install
-/// are shown; the others join when the launcher learns them.
-const LOADERS: [&str; 5] = ["fabric", "quilt", "neoforge", "forge", "liteloader"];
 /// Logos offered as icons (the mockup's `LOGO_ICONS`, but Minecraft's, which is Mojang's).
 const LOGO_ICONS: [&str; 4] = ["neoforge", "fabric", "quilt", "forge"];
 /// The colours offered (`ICON_COLORS`).
 pub(super) const COLOURS: [u32; 8] = [
     0x6b4bff, 0x3b82f6, 0x14b8a6, 0x22c55e, 0xeab308, 0xf97316, 0xef4444, 0x8b8a99,
 ];
-
-/// The loaders a new modded instance can use now.
-pub(super) fn loaders() -> Vec<Loader> {
-    LOADERS
-        .iter()
-        .filter_map(|id| Loader::parse(id).ok())
-        .collect()
-}
 
 /// A choice card (`CHOICE`): round at 16, white at 12 % when chosen, else 4 %, 7 % under the
 /// pointer.
@@ -224,9 +211,8 @@ impl Launcher {
             .as_ref()
             .and_then(|id| self.instances.list.iter().find(|i| &i.id == id))
             .cloned();
-        let kind = d.java.kind;
-        let aside = crate::pad_nav::viewport_scope(self.instance_aside(editing.as_ref(), kind, cx));
-        let main = self.instance_main(editing.as_ref(), kind, cx);
+        let aside = crate::pad_nav::viewport_scope(self.instance_aside(editing.as_ref(), cx));
+        let main = self.instance_main(editing.as_ref(), cx);
         let close = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             if !busy {
                 this.instances.close_dialog();
@@ -297,23 +283,6 @@ impl Launcher {
         )
     }
 
-    /// The loader a modded instance plays (or will).
-    pub(super) fn draft_loader(&self) -> Loader {
-        self.instances
-            .dialog
-            .as_ref()
-            .map_or(Loader::Fabric, |d| d.java.loader)
-    }
-
-    /// The Minecraft version a Java instance plays (or will), once Mojang's list says.
-    pub(super) fn draft_minecraft(&self) -> Option<String> {
-        let versions = match &self.instances.versions {
-            VersionList::Ready(v) => Some(v),
-            _ => None,
-        };
-        self.instances.dialog.as_ref()?.java.minecraft(versions)
-    }
-
     /// The Horizon version an instance plays: the one it keeps, else the one it follows.
     pub(super) fn draft_horizon(&self) -> Option<String> {
         let d = self.instances.dialog.as_ref()?;
@@ -353,37 +322,8 @@ impl Launcher {
             .cloned()
     }
 
-    /// The mark an instance shows when nothing is chosen: Horizon's, the grass block, its
-    /// loader's logo.
-    fn auto_mark(&mut self, kind: NewKind, loader: Loader, size: f32) -> AnyElement {
-        let mark = match kind {
-            NewKind::Horizon => return self.horizon_mark(size),
-            NewKind::Vanilla => self.grass_mark(size),
-            NewKind::Modded => self.loader_logo(loader.id(), size),
-        };
-        match mark {
-            Some(image) if kind == NewKind::Vanilla => {
-                instance_icons::centred(image, size, self.scale).into_any_element()
-            }
-            Some(image) => tile_image(image, size),
-            None => {
-                let name = match kind {
-                    NewKind::Vanilla => "Vanilla",
-                    _ => loader.name(),
-                };
-                letter_tile(white(fill::BUTTON), name, size).into_any_element()
-            }
-        }
-    }
-
     /// The icon the instance will show, `size` px.
-    fn draft_icon(
-        &mut self,
-        editing: Option<&Instance>,
-        kind: NewKind,
-        name: &str,
-        size: f32,
-    ) -> AnyElement {
+    fn draft_icon(&mut self, editing: Option<&Instance>, name: &str, size: f32) -> AnyElement {
         let Some(d) = self.instances.dialog.as_ref() else {
             return div().into_any_element();
         };
@@ -422,18 +362,14 @@ impl Launcher {
                 Some(image) => tile_image(image, size),
                 None => letter_tile(ui::color(self.look.accent), name, size).into_any_element(),
             },
-            None => {
-                let loader = self.draft_loader();
-                self.auto_mark(kind, loader, size)
-            }
+            None => self.horizon_mark(size),
         }
     }
 
-    /// The left column: the instance as it will be, and its kind.
+    /// The left column: the instance as it will be.
     fn instance_aside(
         &mut self,
         editing: Option<&Instance>,
-        kind: NewKind,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
@@ -443,33 +379,16 @@ impl Launcher {
         } else {
             typed
         };
-        let loader = self.draft_loader();
-        let minecraft = trf(
-            "Minecraft {version}",
-            &[(
-                "version",
-                &self.draft_minecraft().unwrap_or_else(|| "…".into()),
-            )],
-        );
-        let mut summary = match kind {
-            NewKind::Horizon => match self.draft_horizon() {
-                Some(tag) => format!("Horizon · {}", self.version_label(&tag)),
-                None => "Horizon".into(),
-            },
-            NewKind::Vanilla => format!("{} · {minecraft}", tr("Vanilla")),
-            NewKind::Modded => format!("{} · {minecraft}", loader.name()),
+        let mut summary = match self.draft_horizon() {
+            Some(tag) => format!("Horizon · {}", self.version_label(&tag)),
+            None => "Horizon".into(),
         };
         let group = self.servers.value(Field::InstanceGroup).trim().to_string();
         if !group.is_empty() {
             summary = format!("{summary} · {group}");
         }
-        let icon = self.draft_icon(editing, kind, &name, 88.);
-        let note = match kind {
-            NewKind::Horizon => {
-                tr("Its own worlds and packs. Your options and player name come along.")
-            }
-            _ => tr("Play downloads the game from Mojang the first time, with the Java it needs."),
-        };
+        let icon = self.draft_icon(editing, &name, 88.);
+        let note = tr("Its own worlds and packs. Your options and player name come along.");
         // The default instance was removed: the way back to its worlds, where a player who
         // misses it looks to add one.
         let removed = self.instances.removed.clone();
@@ -659,7 +578,7 @@ impl Launcher {
                 "entry-custom",
                 "plus-sign",
                 "Create custom",
-                "Pick the game and version",
+                "Pick a version",
                 true,
             ))
             .child(
@@ -681,7 +600,7 @@ impl Launcher {
                     "entry-import",
                     "download-04",
                     "Import an instance",
-                    "A file, or another launcher",
+                    "A .mrpack or .zip file",
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -737,22 +656,15 @@ fn native_base(tag: &str) -> Option<String> {
 impl Launcher {
     /// The right column: the title, what the instance plays, its name and group, its icon, and
     /// the foot.
-    fn instance_main(
-        &mut self,
-        editing: Option<&Instance>,
-        kind: NewKind,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn instance_main(&mut self, editing: Option<&Instance>, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let Some(d) = self.instances.dialog.as_ref() else {
             return div();
         };
         let (busy, copy, error) = (d.busy, d.copy, d.error.clone());
-        let title = match (editing, kind) {
-            (Some(i), _) => trf("Edit {name}", &[("name", &i.name)]),
-            (None, NewKind::Horizon) => tr("A new Horizon instance").into(),
-            (None, NewKind::Vanilla) => tr("A new vanilla instance").into(),
-            (None, NewKind::Modded) => tr("A new modded instance").into(),
+        let title = match editing {
+            Some(i) => trf("Edit {name}", &[("name", &i.name)]),
+            None => tr("A new Horizon instance").into(),
         };
         let sub = match editing {
             Some(_) => tr("Changes apply the next time it starts. Worlds stay where they are."),
@@ -818,9 +730,7 @@ impl Launcher {
             .px(px(36.))
             .pb(px(32.))
             .overflow_y_scroll();
-        if let Some(i) = editing {
-            body = body.children(self.switch_notice(i));
-        } else {
+        if editing.is_none() {
             body = body.child(self.new_entry(cx));
         }
         // The name first, where focus starts: the version lists below are bounded, so it and
@@ -838,23 +748,11 @@ impl Launcher {
             None,
             div().flex().gap(px(10.)).child(name).child(group),
         ));
-        if kind == NewKind::Horizon {
-            body = body.child(self.horizon_versions(cx));
-            if editing.is_none() {
-                body = body.child(self.start_from(copy, cx));
-            }
-        } else {
-            self.load_versions(cx);
-            body = body.child(self.minecraft_versions(cx));
-            if kind == NewKind::Modded {
-                body = body.child(self.loader_choice(cx));
-            }
+        body = body.child(self.horizon_versions(cx));
+        if editing.is_none() {
+            body = body.child(self.start_from(copy, cx));
         }
-        body = body.child(self.icon_choice(editing, kind, cx));
-        // The memory it may use, kept with the instance (not in the mockup, kept here).
-        if editing.is_some() {
-            body = body.children(self.glass_memory_row(cx));
-        }
+        body = body.child(self.icon_choice(editing, cx));
         div()
             .flex()
             .flex_col()
@@ -1025,7 +923,6 @@ impl Launcher {
     pub(super) fn icon_choice(
         &mut self,
         editing: Option<&Instance>,
-        kind: NewKind,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = self.theme;
@@ -1090,8 +987,7 @@ impl Launcher {
                 );
             }
         }
-        let loader = self.draft_loader();
-        let auto = self.auto_mark(kind, loader, 40.);
+        let auto = self.horizon_mark(40.);
         first.push(
             icon_choice("icon-auto", !pictured && icon.is_none(), &t)
                 .child(auto)

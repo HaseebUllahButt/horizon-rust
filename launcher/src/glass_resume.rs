@@ -300,7 +300,7 @@ impl Launcher {
         match &entry.left {
             Left::World(w) => (self.can_start_selected() && self.worlds.busy.is_none())
                 .then(|| ("--world", w.folder.clone())),
-            Left::Server(s, _) => (self.can_join_selected()
+            Left::Server(s, _) => (self.can_start_selected()
                 && self.reach_of(entry) != Some(Reach::Offline))
             .then(|| ("--server", s.ip.clone())),
         }

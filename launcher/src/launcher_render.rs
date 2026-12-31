@@ -4,15 +4,6 @@ use super::*;
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        if specimen::wanted() {
-            return div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .bg(t.side)
-                .children(titlebar::render(&t, window))
-                .child(specimen::render(&t));
-        }
         motion::begin_frame();
         let instance_tint = self.instance_tint();
         let tinted = std::mem::replace(&mut self.tint, instance_tint) != instance_tint;

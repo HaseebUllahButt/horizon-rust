@@ -40,8 +40,7 @@ pub const SPRING: tokens::Motion = tokens::Motion {
     curve: [0.22, 0.9, 0.3, 1.24],
 };
 
-/// How far a lifting card rises, and how far a pressed control sinks, in px.
-pub const LIFT: f32 = 3.;
+/// How far a pressed control sinks, in px.
 pub const PRESS: f32 = 1.;
 
 /// Whether the player's system asks for reduced motion (or `HORIZON_LAUNCHER_MOTION=off`).

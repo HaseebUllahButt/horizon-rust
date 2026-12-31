@@ -1,7 +1,6 @@
 //! Home's Mods tab (docs/design-system.md, "Night"; plan R0, screens 5 and 6): every mod of the
 //! selected instance, the browser's and those put in its folder by hand, with its version, where
-//! it comes from, an update when the browser found one, and a switch. A Java instance turns a mod
-//! off by renaming its jar (`.disabled`, as `java_instance` does); a Horizon instance's mods are
+//! it comes from, an update when the browser found one, and a switch. Its mods are
 //! the registry's, switched as the game's Options > Mods does. Adding mods is the Mods page's.
 //!
 //! Each row shows the mod's own icon: Modrinth's for what the browser installed from it (the URLs
@@ -12,16 +11,12 @@ use crate::plate::alpha;
 use crate::shell::c;
 use build_mode::ModKind;
 use horizon_launcher::browser::{
-    horizon, images, installed, java, java_instance::switch_jar, modrinth, Kind as PackKind,
-    SourceId,
+    horizon, images, installed, java, modrinth, Kind as PackKind, SourceId,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-/// A turned-off jar's suffix, which the loaders don't read.
-const OFF: &str = ".disabled";
 
 /// A mod as the tab lists it.
 #[derive(Clone)]
@@ -64,15 +59,6 @@ impl ModRow {
     /// another mod (`native_status::Installed::switch`).
     pub(super) fn has_switch(&self) -> bool {
         self.native.as_ref().is_none_or(|n| n.switch)
-    }
-
-    /// Its file on disk: a turned-off Java jar is stored with `.disabled`.
-    pub(super) fn actual_file(&self) -> String {
-        if !self.on && self.file.ends_with(".jar") {
-            format!("{}{OFF}", self.file)
-        } else {
-            self.file.clone()
-        }
     }
 }
 
@@ -342,168 +328,83 @@ impl InstanceMods {
     }
 }
 
-/// The mods of the instance at `home`: a Java one's jars in `mods/` (on or off), a Horizon one's
-/// registry mods. Each jar names itself (`fabric.mod.json`, `quilt.mod.json`...), else its file.
-fn read_reporting(
-    home: &Path,
-    java_instance: bool,
-    mut found: impl FnMut(&str),
-) -> Result<Vec<ModRow>, String> {
+/// The mods of the instance at `home`: its registry mods and those put in its folder by hand.
+fn read_reporting(home: &Path, mut found: impl FnMut(&str)) -> Result<Vec<ModRow>, String> {
     let installed = installed::Installed::load(home)?;
     let entries: Vec<installed::Entry> = installed
         .entries
         .into_iter()
         .filter(|e| e.kind == PackKind::Mod)
         .collect();
-    let mut rows: Vec<ModRow> = if java_instance {
-        let Ok(dir) = std::fs::read_dir(home.join("mods")) else {
-            return Ok(Vec::new());
-        };
-        dir.flatten()
-            .filter_map(|f| {
-                let name = f.file_name().to_string_lossy().into_owned();
-                let on = name.ends_with(".jar");
-                let jar = name.strip_suffix(OFF).unwrap_or(&name);
-                (jar.ends_with(".jar") && f.path().is_file()).then(|| {
-                    let file = format!("mods/{jar}");
-                    let entry = entries.iter().find(|e| e.file == file).cloned();
-                    let (name, version) = match &entry {
-                        Some(e) => (e.title.clone(), e.number.clone()),
-                        None => horizon_port_pack::jar::read(&f.path())
-                            .map(|j| (j.name, j.version))
-                            .unwrap_or_default(),
-                    };
-                    // A jar that can't be read, or names nothing, goes by its file.
-                    let name = match name.trim().is_empty() {
-                        true => jar.trim_end_matches(".jar").into(),
-                        false => name,
-                    };
-                    let icon = images::jar_icon(&f.path(), images::ROW)
-                        .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-                    ModRow {
-                        file,
-                        name,
-                        version,
-                        on,
-                        entry,
-                        icon,
-                        error: None,
-                        missing: false,
-                        native: None,
-                        internals: Vec::new(),
-                        kind: None,
-                        required_by: Vec::new(),
-                        missing_deps: Vec::new(),
-                    }
-                })
-            })
-            .inspect(|row| found(&row.name))
-            .collect()
-    } else {
-        entries
-            .into_iter()
-            .map(|e| {
-                let missing = installed::file_missing(home, &e);
-                let package =
-                    horizon_platform::mod_package::manifest::Package::read(&home.join(&e.file));
-                let icon = mod_icons::load(package.as_ref().map(|p| p.icon.as_ref()));
-                // An old-format native mod says what it needs, not the package reader's refusal.
-                let error = icon.error.map(|error| {
-                    match native_status::legacy_format(&home.join(&e.file)) {
+    let mut rows: Vec<ModRow> = entries
+        .into_iter()
+        .map(|e| {
+            let missing = installed::file_missing(home, &e);
+            let package =
+                horizon_platform::mod_package::manifest::Package::read(&home.join(&e.file));
+            let icon = mod_icons::load(package.as_ref().map(|p| p.icon.as_ref()));
+            // An old-format native mod says what it needs, not the package reader's refusal.
+            let error =
+                icon.error.map(
+                    |error| match native_status::legacy_format(&home.join(&e.file)) {
                         true => native_status::legacy_note().to_owned(),
                         false => error,
-                    }
-                });
-                ModRow {
-                    file: e.file.clone(),
-                    name: e.title.clone(),
-                    version: e.number.clone(),
-                    on: horizon::mod_id(&e).is_some_and(|id| java::is_enabled(home, id)),
-                    entry: Some(e),
-                    icon: icon.image,
-                    error: error.filter(|_| !missing),
-                    missing,
-                    native: None,
-                    internals: package
-                        .as_ref()
-                        .map(|p| native_status::declared_internals(&p.manifest))
-                        .unwrap_or_default(),
-                    kind: package
-                        .as_ref()
-                        .ok()
-                        .map(|p| (ModKind::of(&p.manifest), p.manifest.id.clone())),
-                    required_by: Vec::new(),
-                    missing_deps: Vec::new(),
-                }
-            })
-            .inspect(|row| found(&row.name))
-            .collect()
-    };
-    if !java_instance {
-        let untracked = native_status::untracked_reporting(home, found);
-        rows.extend(untracked.into_iter().map(|native| {
-            let icon = mod_icons::load(native.icon.as_ref().map(|i| i.as_deref()));
-            // A hand-copied `.hmod` in `horizon-mods/` is wasm or content: its manifest says which.
-            let kind = if native.native() {
-                Some(ModKind::Native)
-            } else {
-                horizon_platform::mod_package::manifest::Package::read(&home.join(&native.file))
-                    .ok()
-                    .map(|p| ModKind::of(&p.manifest))
-            };
+                    },
+                );
             ModRow {
-                file: native.file.clone(),
-                name: native.id.clone(),
-                version: native.version.clone(),
-                on: java::is_enabled(home, &native.id),
-                entry: None,
+                file: e.file.clone(),
+                name: e.title.clone(),
+                version: e.number.clone(),
+                on: horizon::mod_id(&e).is_some_and(|id| java::is_enabled(home, id)),
+                entry: Some(e),
                 icon: icon.image,
-                error: native.note().map(String::from).or(icon.error),
-                missing: false,
-                kind: kind.map(|kind| (kind, native.id.clone())),
-                internals: native.internals.clone(),
-                native: Some(native),
+                error: error.filter(|_| !missing),
+                missing,
+                native: None,
+                internals: package
+                    .as_ref()
+                    .map(|p| native_status::declared_internals(&p.manifest))
+                    .unwrap_or_default(),
+                kind: package
+                    .as_ref()
+                    .ok()
+                    .map(|p| (ModKind::of(&p.manifest), p.manifest.id.clone())),
                 required_by: Vec::new(),
                 missing_deps: Vec::new(),
             }
-        }));
-    }
+        })
+        .inspect(|row| found(&row.name))
+        .collect();
+    let untracked = native_status::untracked_reporting(home, found);
+    rows.extend(untracked.into_iter().map(|native| {
+        let icon = mod_icons::load(native.icon.as_ref().map(|i| i.as_deref()));
+        // A hand-copied `.hmod` in `horizon-mods/` is wasm or content: its manifest says which.
+        let kind = if native.native() {
+            Some(ModKind::Native)
+        } else {
+            horizon_platform::mod_package::manifest::Package::read(&home.join(&native.file))
+                .ok()
+                .map(|p| ModKind::of(&p.manifest))
+        };
+        ModRow {
+            file: native.file.clone(),
+            name: native.id.clone(),
+            version: native.version.clone(),
+            on: java::is_enabled(home, &native.id),
+            entry: None,
+            icon: icon.image,
+            error: native.note().map(String::from).or(icon.error),
+            missing: false,
+            kind: kind.map(|kind| (kind, native.id.clone())),
+            internals: native.internals.clone(),
+            native: Some(native),
+            required_by: Vec::new(),
+            missing_deps: Vec::new(),
+        }
+    }));
     populate_row_dependencies(home, &mut rows);
     rows.sort_by_key(|r| r.name.to_lowercase());
     Ok(rows)
-}
-
-/// What a Java instance's rows depend on: its manifest and its jars. The
-/// Horizon fingerprint names the manifest but not a Java instance's jars,
-/// whose folder a hand install changes without any launcher action.
-fn java_fingerprint(home: &Path) -> String {
-    let mut out = format!("{}\n", home.display());
-    for path in [home.join("mod-browser.json"), home.join("horizon-mods.txt")] {
-        let meta = path.symlink_metadata().ok();
-        let time = meta.as_ref().and_then(|m| m.modified().ok());
-        out += &format!(
-            "\n{} {:?} {time:?}",
-            path.display(),
-            meta.as_ref().map(|m| m.len())
-        );
-    }
-    if let Ok(entries) = std::fs::read_dir(home.join("mods")) {
-        let mut names: Vec<String> = entries
-            .flatten()
-            .map(|e| {
-                let meta = e.metadata().ok();
-                let time = meta.as_ref().and_then(|m| m.modified().ok());
-                format!(
-                    "{} {:?} {time:?}",
-                    e.file_name().to_string_lossy(),
-                    meta.map(|m| m.len())
-                )
-            })
-            .collect();
-        names.sort();
-        out += &names.join("\n");
-    }
-    out
 }
 
 /// Computes `required_by` and `missing_deps` for each `ModRow` from tracked entry metadata,
@@ -612,21 +513,17 @@ impl Launcher {
         self.recheck_held();
     }
 
-    /// Whether the selected instance has mods to show: Horizon's always, a Java one with a loader.
+    /// Whether an instance is selected, so there are mods to show.
     pub(super) fn has_mods_tab(&self) -> bool {
-        self.selected_instance()
-            .is_some_and(|i| i.java.as_ref().is_none_or(|j| j.loader.is_some()))
+        self.selected_instance().is_some()
     }
 
     /// Reads the selected instance's mods off the UI thread, once until something changes them.
     fn load_instance_mods(&mut self, cx: &mut Context<Self>) {
-        if self.mod_preview.active {
-            return;
-        }
         let Some(i) = self.selected_instance() else {
             return;
         };
-        let (home, java_instance) = (i.home.clone(), i.java.is_some());
+        let home = i.home.clone();
         let m = &mut self.instance_mods;
         if m.home.as_ref() != Some(&home) {
             *m = InstanceMods {
@@ -640,15 +537,11 @@ impl Launcher {
             m.invalidate();
         }
         m.was_busy = busy;
-        let fingerprint = if java_instance {
-            java_fingerprint(&home)
-        } else {
-            native_status::fingerprint(&home, None)
-        };
+        let fingerprint = native_status::fingerprint(&home, None);
         let now = Instant::now();
         m.observe_fingerprint(fingerprint, now);
         if m.fresh || m.reading || m.failed.is_some() {
-            if m.fresh && !java_instance {
+            if m.fresh {
                 self.check_wasm_mods(home, cx);
             }
             return;
@@ -668,7 +561,7 @@ impl Launcher {
         let read_fingerprint = m.begin_read();
         let (names, mut pending) = tokio::sync::mpsc::unbounded_channel();
         let task = cx.background_executor().spawn(async move {
-            let list = read_reporting(&home, java_instance, |name| {
+            let list = read_reporting(&home, |name| {
                 let _ = names.send(name.to_owned());
             });
             (home, list)
@@ -902,25 +795,11 @@ impl Launcher {
             return;
         }
         self.mods.message = None;
-        let home = self.instance_mods.home.clone().unwrap_or_default();
-        let java_instance = self.selected_instance().is_some_and(|i| i.java.is_some());
-        match &row.entry {
-            Some(e) if !java_instance => self.mods_switch(e),
-            _ => {
-                // switch_jar waits for the home lock, which a background
-                // install holds across its download: never block the click
-                // handler on it. Try once, like Forget missing does.
-                match horizon_launcher::browser::try_lock_home(&home) {
-                    Some(_lock) => {
-                        self.mods.message = switch_jar(&home, &row.file, !row.on).err().map(Err);
-                    }
-                    None => {
-                        self.mods.message =
-                            Some(Err(tr("Wait for the current operation to finish.").into()));
-                    }
-                }
-            }
-        }
+        // Every row without a native package of its own was installed by the browser.
+        let Some(e) = &row.entry else {
+            return;
+        };
+        self.mods_switch(e);
         self.mark_switched(!row.on, |r| r.file == row.file);
         self.instance_mods.invalidate();
     }

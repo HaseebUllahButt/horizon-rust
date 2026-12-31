@@ -105,7 +105,7 @@ pub(crate) fn command(
     backend::append_game_args(&mut after, &instance.launch);
     let after: Vec<_> = after.get_args().map(ToOwned::to_owned).collect();
     // Last, around every argument: the instance's pre-launch command, wrapper and variables.
-    found.vars = instance.vars(cmd.get_program());
+    found.vars = instance.vars();
     let vars = found.vars.clone();
     let launch = instance.launch.clone();
     // A pack's carried mods are read whole for its profile.

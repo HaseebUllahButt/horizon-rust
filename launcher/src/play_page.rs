@@ -5,15 +5,7 @@ impl Launcher {
     pub(crate) fn play_page(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         self.refresh_suggestion();
-        // A Java instance plays Mojang's game: no Horizon version, nothing of Horizon's to prepare.
-        let java = self.selected_instance().and_then(|i| i.java.clone());
-        let Some(tag) = self
-            .selected()
-            .cloned()
-            .or_else(|| java.is_some().then(String::new))
-        else {
-            // No hero without a version: the page starts below the top bar like the others.
-            let memory = self.memory_row(cx);
+        let Some(tag) = self.selected().cloned() else {
             // The first version, downloading since an instance was made to play it; or why it
             // could not be, with a way to try again.
             let failed = match (&self.installing, &self.install_error, &self.releases) {
@@ -127,12 +119,9 @@ impl Launcher {
                         |this| this.client_error = None,
                     ))
                 }))
-                .child(middle)
-                .children(memory);
+                .child(middle);
         };
-        let version = java
-            .as_ref()
-            .map_or_else(|| backend::game_version(&tag), |j| j.minecraft.clone());
+        let version = backend::game_version(&tag);
         let left = self.download_left();
         let steps = self.preparing.then(|| self.steps(&version, left));
 
@@ -264,9 +253,6 @@ impl Launcher {
             return None;
         }
         let instance = self.selected_instance();
-        if instance.is_some_and(|i| i.java.is_some()) {
-            return None;
-        }
         let home = instance.map_or_else(backend::game_home, |i| i.home.clone());
         let cached = self
             .api_notice

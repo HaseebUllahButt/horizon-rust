@@ -119,12 +119,4 @@ pub enum Msg {
     HeldUpdated(Box<Result<Option<crate::held_update::Again>, String>>),
     /// An imported game build is installed (`build_import::import`): its version, or why not.
     Imported(Result<String, String>),
-    /// A Java instance's game started from its start's thread (`java_game`, wrapped, then
-    /// `start_game`): the instance's id and game folder, and the game with its variables for the
-    /// post-exit command, or why it didn't start.
-    JavaGame(
-        String,
-        PathBuf,
-        Result<(Launched, crate::launch::Vars), String>,
-    ),
 }

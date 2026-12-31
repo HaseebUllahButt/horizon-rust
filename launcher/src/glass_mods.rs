@@ -150,7 +150,7 @@ impl Launcher {
         if self.mods.kind == PackKind::Modpack {
             more.push(card(self.imported_packs(cx)));
         }
-        if self.mods.kind == PackKind::Mod && self.mods.java.is_none() {
+        if self.mods.kind == PackKind::Mod {
             more.push(card(self.github_panel(cx)));
         }
         more.extend(self.mods_installed_list(cx).map(card));
@@ -324,18 +324,11 @@ impl Launcher {
         }
         let shown = m.shown();
         if shown.is_empty() {
-            let line = if m.kind == PackKind::Shader && m.java.is_some() {
-                tr("Shader packs for Java instances aren't supported yet.").to_string()
-            } else if m.searching || !m.searched {
+            let line = if m.searching || !m.searched {
                 tr("Searching…").to_string()
             } else if !m.results.is_empty() {
                 tr("Nothing found that runs in Horizon. Show everything lists the rest.")
                     .to_string()
-            } else if let Some(target) = m.java_for(m.kind) {
-                trf(
-                    "Nothing found for {target}.",
-                    &[("target", &target.describe(m.kind))],
-                )
             } else if !m.text.text().trim().is_empty() {
                 trf(
                     "Nothing matches “{query}”.",

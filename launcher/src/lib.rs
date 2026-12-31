@@ -29,16 +29,11 @@ pub mod import;
 #[cfg(windows)]
 pub mod installer;
 pub mod instances;
-pub mod instances_mrpack;
-pub mod java;
-pub mod java_launch;
 pub mod launch;
 pub mod launcher_log;
-pub mod loaders;
 #[cfg(target_os = "macos")]
 mod mac_update;
 pub mod min_launcher;
-pub mod minecraft_versions;
 pub mod modpacks;
 pub mod mojang;
 mod native_cache;
@@ -46,7 +41,6 @@ pub mod native_fit;
 pub mod native_mods;
 pub mod native_status;
 pub mod nightly;
-pub mod other_launchers;
 pub mod packs;
 pub mod pictures;
 pub(crate) mod private_build_dir;

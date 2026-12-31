@@ -10,9 +10,7 @@ use horizon_launcher::github_mods;
 use horizon_launcher::held_update;
 use horizon_launcher::i18n::{tr, trf};
 use horizon_launcher::instances;
-use horizon_launcher::loaders;
 use horizon_launcher::native_mods;
-use horizon_launcher::other_launchers;
 use horizon_launcher::server_list;
 use horizon_launcher::storage::{Category, Storage};
 #[derive(Clone, Debug)]
@@ -47,14 +45,6 @@ struct Cli {
     json: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
-}
-#[derive(Subcommand)]
-enum JavaCmd {
-    /// The Java runtimes Horizon downloaded from Mojang and the ones installed on this computer
-    List,
-    /// Download Mojang's Java runtime: a major (8, 16, 17, 21, 25) or a component name from a
-    /// version's JSON (java-runtime-delta)
-    Install { java: String },
 }
 #[derive(Subcommand)]
 enum RustCmd {
@@ -221,55 +211,6 @@ enum InstanceCmd {
         /// The instance to copy (its name or id)
         #[arg(long)]
         copy: Option<String>,
-        /// Make a Minecraft: Java Edition instance of this version (1.21.4, latest or
-        /// latest-snapshot) instead of a Horizon one
-        #[arg(long, conflicts_with = "copy")]
-        minecraft: Option<String>,
-        /// With this mod loader: fabric, quilt, forge or neoforge
-        #[arg(long, requires = "minecraft")]
-        loader: Option<String>,
-        /// The loader's version (default: its newest stable one)
-        #[arg(long, requires = "loader")]
-        loader_version: Option<String>,
-    },
-    /// The versions of Minecraft: Java Edition a Java instance can play, the newest first
-    Versions {
-        /// Snapshots too
-        #[arg(long)]
-        snapshots: bool,
-        /// Old betas and alphas too
-        #[arg(long)]
-        old: bool,
-    },
-    /// A Java instance's Java: its own Java home or the automatic pick, memory and JVM arguments
-    Java {
-        instance: String,
-        /// A Java home to run it on
-        #[arg(long, conflicts_with = "auto")]
-        home: Option<PathBuf>,
-        /// Go back to the Java the version needs, picked or downloaded by the launcher
-        #[arg(long)]
-        auto: bool,
-        /// The most memory the game may use, in MiB
-        #[arg(long)]
-        memory: Option<u32>,
-        /// Extra JVM arguments (one string; "" clears them)
-        #[arg(long, allow_hyphen_values = true)]
-        args: Option<String>,
-        /// The game window's size, as 1280x720; "default" goes back to the game's own
-        #[arg(long)]
-        window: Option<String>,
-    },
-    /// A Java instance's mod loader: fabric, quilt, forge or neoforge, or none. --list shows its versions
-    Loader {
-        instance: String,
-        loader: String,
-        /// The loader's version (default: its newest stable one)
-        #[arg(long)]
-        version: Option<String>,
-        /// List the loader's versions for the instance's Minecraft instead
-        #[arg(long, conflicts_with = "version")]
-        list: bool,
     },
     /// Rename an instance (its folder stays)
     Rename { instance: String, name: String },
@@ -322,7 +263,7 @@ enum InstanceCmd {
     /// starts only if it succeeds), a wrapper it runs through (`nice -n 5`), environment
     /// variables ("NAME=value NAME2=value") and a shell command after it exits. An empty value
     /// clears one. The game and the commands also get INST_NAME, INST_ID, INST_DIR,
-    /// INST_MC_DIR and, for a Java instance, INST_JAVA. On Linux, also GameMode, MangoHud and
+    /// INST_MC_DIR. On Linux, also GameMode, MangoHud and
     /// the dedicated graphics card, when the computer has them
     Launch {
         instance: String,
@@ -362,35 +303,6 @@ enum InstanceCmd {
         /// The instance a pack goes into
         #[arg(long)]
         instance: Option<String>,
-        /// A .mrpack becomes a Minecraft: Java Edition instance with its Minecraft version, mod
-        /// loader, mods and overrides, instead of a Horizon instance or a Modpacks import
-        #[arg(long)]
-        java: bool,
-    },
-    /// List the instances other launchers keep (Prism Launcher, MultiMC, the official
-    /// launcher, the CurseForge app, the Modrinth App), read without changing anything there
-    Others {
-        /// Look in this folder instead: a launcher's folder, a folder of instances (its
-        /// instances/, the CurseForge app's Instances) or one instance
-        #[arg(long)]
-        folder: Option<PathBuf>,
-    },
-    /// Copy another launcher's instance into a new Java instance: its Minecraft version and its
-    /// game folder (worlds, mods, packs, options); the other launcher's copy stays as it is
-    CopyFrom {
-        /// Its name, as `instance others` lists it
-        name: String,
-        /// Look in this folder instead: a launcher's folder, a folder of instances (its
-        /// instances/, the CurseForge app's Instances) or one instance
-        #[arg(long)]
-        folder: Option<PathBuf>,
-        /// The new instance's name (default: the same)
-        #[arg(long = "as")]
-        new_name: Option<String>,
-        /// The Minecraft version it plays, when its launcher doesn't say (the CurseForge app,
-        /// the Modrinth App)
-        #[arg(long)]
-        minecraft: Option<String>,
     },
 }
 
@@ -562,8 +474,7 @@ enum ModsCmd {
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Search for packs Horizon loads, or for what a Java instance runs (made for its
-    /// Minecraft version and loader). On Modrinth, '#slug' or '#id' finds that one project,
+    /// Search for packs Horizon loads. On Modrinth, '#slug' or '#id' finds that one project,
     /// unlisted ones too
     Search {
         text: Vec<String>,
@@ -591,9 +502,8 @@ enum ModsCmd {
         source: SourceArg,
     },
     /// Install a pack and what it needs into an instance, by its id or slug (checksums
-    /// checked); a Java mod is ported into horizon-mods and turned on (a Java instance gets the
-    /// jar made for its version and loader in mods/); a modpack is imported as an instance of
-    /// its own; a data pack goes into the world `--world` names
+    /// checked); a Java mod is ported into horizon-mods and turned on; a modpack is imported as
+    /// an instance of its own; a data pack goes into the world `--world` names
     Install {
         project: String,
         /// Install the project's data pack into this world of the instance (its name or folder)
@@ -669,15 +579,14 @@ enum ModsCmd {
         instance: Option<String>,
     },
     /// Turn on a mod the browser installed (horizon-mods.txt; the game's Mods screen has no
-    /// switch; in a Java instance, its file loses `.disabled`)
+    /// switch)
     Enable {
         project: String,
         /// The instance (default: the selected one)
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Turn off a mod the browser installed; it stays installed (in a Java instance, as
-    /// `<file>.disabled`)
+    /// Turn off a mod the browser installed; it stays installed
     Disable {
         project: String,
         /// The instance (default: the selected one)
@@ -779,8 +688,7 @@ enum Cmd {
         allow_jar_downloads: bool,
         #[arg(long, help = "Installed version to play (default: instance version)")]
         version: Option<String>,
-        /// The instance to play (its name or id; default: the selected one). A Java instance
-        /// starts its Minecraft: Java Edition, downloaded with its Java the first time
+        /// The instance to play (its name or id; default: the selected one)
         #[arg(long)]
         instance: Option<String>,
         /// Open or create this world (a folder under saves) at once
@@ -1012,11 +920,6 @@ enum Cmd {
     Packs {
         #[command(subcommand)]
         action: Option<PacksCmd>,
-    },
-    /// Java for Minecraft: Java Edition instances: list the runtimes, download Mojang's
-    Java {
-        #[command(subcommand)]
-        action: Option<JavaCmd>,
     },
     /// The screenshots F2 took in an instance: list, delete
     Screenshots {
@@ -1614,46 +1517,9 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
         Cmd::Mods { action } => mods(action.unwrap_or(ModsCmd::List { instance: None }), as_json)?,
         Cmd::Servers { action } => servers(action.unwrap_or(ServersCmd::List), as_json)?,
         Cmd::Rust { action } => rust(action.unwrap_or(RustCmd::Status), as_json)?,
-        Cmd::Java { action } => java(action.unwrap_or(JavaCmd::List), as_json)?,
         Cmd::Mcp => unreachable!(),
     }
     Ok(0)
-}
-fn java(action: JavaCmd, as_json: bool) -> Result<(), String> {
-    use horizon_launcher::java;
-    match action {
-        JavaCmd::List => {
-            let mut all = java::mojang_runtimes(&java::runtimes_dir());
-            all.extend(java::installed());
-            if as_json {
-                json(serde_json::json!(all));
-            } else if all.is_empty() {
-                println!("No Java yet. Horizon downloads Mojang's when an instance needs it.");
-            } else {
-                for r in &all {
-                    let from = match r.source {
-                        java::Source::Mojang => "Mojang's, downloaded by Horizon",
-                        java::Source::Installed => "installed",
-                    };
-                    println!("Java {}  ({from})\n  {}", r.version, r.home.display());
-                }
-            }
-        }
-        JavaCmd::Install { java: which } => {
-            let need = java::Need::named(&which)?;
-            let runtime = java::install(&need, &|line| eprintln!("{line}"))?;
-            if as_json {
-                json(serde_json::json!(runtime));
-            } else {
-                println!(
-                    "Java {} is ready: {}",
-                    runtime.version,
-                    runtime.home.display()
-                );
-            }
-        }
-    }
-    Ok(())
 }
 fn rust(action: RustCmd, as_json: bool) -> Result<(), String> {
     use horizon_launcher::rust_toolchain as rust;
@@ -2098,7 +1964,7 @@ fn servers(action: ServersCmd, as_json: bool) -> Result<(), String> {
 /// Installs the native mods of `found` (a GitHub link, resolved) into the game folder `home`: the
 /// warning and the exact source link first, and nothing downloaded without `trust`.
 fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
-    use horizon_launcher::browser::{horizon, installed, java_instance, Kind, Query, SourceId};
+    use horizon_launcher::browser::{horizon, installed, Kind, Query, SourceId};
     use horizon_launcher::modpacks;
     // What the browser installs goes into an instance's game folder; Java mods' checks are kept
     // in the default one, shared by all.
@@ -2117,11 +1983,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
         },
         ModsCmd::Check { .. } => None,
     };
-    // A Java instance gets the source's own files, for its version and loader.
-    let java = instance
-        .as_ref()
-        .and_then(|i| i.java.as_ref())
-        .map(|j| j.target());
     let home = match (&action, &instance) {
         (ModsCmd::Search { .. }, _) | (_, None) => backend::game_home(),
         (_, Some(i)) => i.home.clone(),
@@ -2160,7 +2021,7 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
             }
             for o in horizon_launcher::github_mods::origins(&home)
                 .iter()
-                .filter(|_| !as_json && java.is_none())
+                .filter(|_| !as_json)
             {
                 println!(
                     "{} {}  (native mod, from GitHub: {})\n  {}",
@@ -2171,11 +2032,9 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 );
             }
             for e in list.iter().filter(|_| !as_json) {
-                let off = java.is_some() && !java_instance::is_on(&home, e);
                 println!(
-                    "{}{}  {}  ({}, {})\n  {}  {}",
+                    "{}  {}  ({}, {})\n  {}  {}",
                     e.title,
-                    if off { " (off)" } else { "" },
                     e.number,
                     e.source.label(),
                     e.slug,
@@ -2198,30 +2057,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 KindArg::Shader => Kind::Shader,
                 KindArg::Datapack => Kind::DataPack,
             };
-            if let Some(target) = &java {
-                let (source, text) = (source.get()?, text.join(" "));
-                let mut found = source.search(&target.query(&text, kind))?;
-                if source.id().named(&text).is_some() {
-                    target.mark(&mut found, |p| source.versions(p));
-                }
-                if as_json {
-                    json(found.iter().map(|p| serde_json::json!({
-                        "id": p.id, "slug": p.slug, "title": p.title, "summary": p.summary,
-                        "author": p.author, "downloads": p.downloads, "page": p.page,
-                        "license": p.license, "blocked": p.blocked,
-                    })).collect());
-                }
-                for p in found.iter().filter(|_| !as_json) {
-                    println!(
-                        "{}  ({})  {} downloads\n  {}",
-                        p.title, p.slug, p.downloads, p.summary
-                    );
-                    if let Some(why) = &p.blocked {
-                        println!("  {why}");
-                    }
-                }
-                return Ok(());
-            }
             let mut query = Query {
                 everything,
                 ..Query::new(&text.join(" "), kind)
@@ -2424,10 +2259,9 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 println!("Play it: horizon-launcher modpack play {}", pack.slug);
                 return Ok(());
             }
-            let done = match &java {
-                Some(target) => java_instance::install(&*source, target, &p, &home, &line)?,
-                None if go_back => installed::install(&*source, &p, everything, &home, &line)?,
-                None => {
+            let done = match go_back {
+                true => installed::install(&*source, &p, everything, &home, &line)?,
+                false => {
                     let command = horizon::go_back_command(&p.id, instance.as_deref());
                     let refusal = |old: &installed::Entry, number: &str| {
                         Some(horizon::asks_to_go_back(old, number, &command))
@@ -2470,10 +2304,7 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     println!("{}: {} isn't available here.", e.title, e.source.label());
                     return Ok(());
                 };
-                let newer = match &java {
-                    Some(target) => java_instance::update_for(&*source, target, &home, e)?,
-                    None => installed::update_for(&*source, &home, e)?,
-                };
+                let newer = installed::update_for(&*source, &home, e)?;
                 match newer {
                     None if e.source == SourceId::Horizon && horizon::newer_listed(&home, e) => {
                         println!(
@@ -2498,12 +2329,7 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     }
                     Some(_) => {
                         let p = source.project(&e.project)?;
-                        let done = match &java {
-                            Some(target) => {
-                                java_instance::install(&*source, target, &p, &home, &line)?
-                            }
-                            None => installed::update(&*source, &p, &home, &line)?,
-                        };
+                        let done = installed::update(&*source, &p, &home, &line)?;
                         for done in done {
                             println!("{} {}: {}", done.title, done.number, done.file);
                         }
@@ -2529,7 +2355,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
             let found = github_mods::resolve(&link, &github_mods::api)?;
             github_native(
                 &home,
-                java.is_some(),
                 &found,
                 mod_id.as_deref(),
                 all,
@@ -2544,9 +2369,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
             trust_native_code,
             ..
         } => {
-            if java.is_some() {
-                return Err("Native mods from GitHub are for Horizon instances.".into());
-            }
             let mut origins = github_mods::origins(&home);
             origins.retain(|o| id.as_deref().is_none_or(|i| o.id == i));
             if origins.is_empty() {
@@ -2578,7 +2400,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 if !check {
                     if let Err(error) = github_native(
                         &home,
-                        false,
                         &latest,
                         Some(&o.id),
                         false,
@@ -2593,26 +2414,13 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 return Err(failed.join("\n"));
             }
         }
-        ModsCmd::Remove { project, .. }
-            if java.is_none() && github_mods::origin(&home, &project).is_some() =>
-        {
+        ModsCmd::Remove { project, .. } if github_mods::origin(&home, &project).is_some() => {
             github_mods::remove(&home, &project)?;
             println!("Removed {project} (installed from GitHub).");
         }
         ModsCmd::Remove { project, .. } => {
-            let e = match java {
-                Some(_) => java_instance::remove(&home, &project)?,
-                None => installed::remove(&home, &project)?,
-            };
+            let e = installed::remove(&home, &project)?;
             println!("Removed {} ({}).", e.title, e.file);
-        }
-        ModsCmd::Enable { project, .. } | ModsCmd::Disable { project, .. } if java.is_some() => {
-            let e = installed::Installed::load(&home)?
-                .lookup(&project)
-                .cloned()
-                .ok_or_else(|| format!("{project} wasn't installed by the browser."))?;
-            java_instance::set_on(&home, &e, on)?;
-            println!("{} is {}.", e.title, if on { "on" } else { "off" });
         }
         ModsCmd::Enable { project, .. } | ModsCmd::Disable { project, .. } => {
             let e = installed::Installed::load(&home)?
@@ -3612,18 +3420,6 @@ mod tests {
     }
 
     #[test]
-    fn window_sizes() {
-        assert_eq!(instance::parse_window("1280x720"), Ok(Some((1280, 720))));
-        assert_eq!(
-            instance::parse_window(" 1920 × 1080 "),
-            Ok(Some((1920, 1080)))
-        );
-        assert_eq!(instance::parse_window("Default"), Ok(None));
-        assert!(instance::parse_window("0x720").is_err());
-        assert!(instance::parse_window("big").is_err());
-    }
-
-    #[test]
     fn github_update_approvals_apply_to_one_mod_only() {
         let parse = |args: &[&str]| {
             Cli::try_parse_from([&["horizon-launcher", "mods", "update-github"], args].concat())
@@ -3690,8 +3486,7 @@ mod tests {
                 ..
             })
         ));
-        // Search names one for a Java instance's version and loader; Check reads none: checks
-        // are shared.
+        // Search names one for what it plays; Check reads none: checks are shared.
         assert!(matches!(
             parse(&["search", "x", "--instance", "A"]),
             Some(ModsCmd::Search { instance: Some(i), .. }) if i == "A"

@@ -10,13 +10,11 @@ mod installed_cull;
 use super::line_edit::{self, Key, LineEdit};
 use super::*;
 use horizon_launcher::browser::{
-    self, horizon, installed, java, java_instance, Kind as PackKind, Project, Query, SourceId,
-    Support,
+    self, horizon, installed, java, Kind as PackKind, Project, Query, SourceId, Support,
 };
 use horizon_launcher::modpacks;
 use horizon_launcher::native_status;
 use horizon_port_pack::check::Check;
-use java_instance::Target;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -249,9 +247,6 @@ pub(super) struct Mods {
     instance_id: Option<String>,
     /// The game folder the browser installs into and lists: the selected instance's.
     home: Option<PathBuf>,
-    /// The selected Java instance's version and loader: its mods and resource packs are the
-    /// source's own files for them, put in as they are.
-    pub(super) java: Option<Target>,
     /// Its worlds (folder, name), the last played first, and the one data packs go into.
     worlds: Vec<(PathBuf, String)>,
     world: Option<PathBuf>,
@@ -322,24 +317,18 @@ impl Mods {
     /// dependencies must not happen on each draw.
     pub(super) fn dep_statuses(&self) -> Vec<installed::DependencyStatus> {
         let home = self.home();
-        let java_instance = self.java.is_some();
-        let mods_list = (!java_instance).then(|| java::mods_list(&home));
+        let mods_list = java::mods_list(&home);
         let key = format!(
-            "{}|{}|{}",
+            "{}|{}",
             home.display(),
-            java_instance,
             self.installed
                 .iter()
                 .map(|e| {
                     let missing = installed::file_missing(&home, e);
                     let on = if e.kind != browser::Kind::Mod {
                         true
-                    } else if java_instance {
-                        java_instance::is_on(&home, e)
                     } else {
-                        horizon::mod_id(e).is_some_and(|id| {
-                            java::is_enabled_in(mods_list.as_deref().unwrap_or(""), id)
-                        })
+                        horizon::mod_id(e).is_some_and(|id| java::is_enabled_in(&mods_list, id))
                     };
                     format!(
                         "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
@@ -360,8 +349,7 @@ impl Mods {
         );
         let mut memo = self.dep_statuses.borrow_mut();
         if memo.as_ref().is_none_or(|(k, _)| *k != key) {
-            let statuses =
-                installed::entries_dependency_status(&home, &self.installed, java_instance);
+            let statuses = installed::entries_dependency_status(&home, &self.installed);
             *memo = Some((key, statuses));
         }
         memo.as_ref().unwrap().1.clone()
@@ -447,7 +435,6 @@ impl Mods {
             asked: false,
             instance_id: None,
             home: None,
-            java: None,
             worlds: Vec::new(),
             world: None,
             world_picker_open: false,
@@ -489,13 +476,8 @@ impl Mods {
             .find(|e| e.source == p.source && e.project == p.id)
     }
 
-    /// The Java instance `kind` goes into as files, when one is selected.
-    pub(super) fn java_for(&self, kind: PackKind) -> Option<&Target> {
-        self.java.as_ref().filter(|t| t.takes(kind))
-    }
-
     pub(super) fn source(&self) -> SourceId {
-        browse_source(self.kind, self.source, self.java.as_ref())
+        browse_source(self.kind, self.source)
     }
 
     fn install_kind(&self, request: &InstallRequest) -> Option<PackKind> {
@@ -538,19 +520,12 @@ impl Mods {
 
     fn new_query(&self) -> Query {
         let everything = self.everything && self.source() != SourceId::Horizon;
-        match self.java_for(self.kind) {
-            Some(target) => Query {
-                offset: 0,
-                limit: PAGE,
-                ..target.search(self.text.text(), self.kind, &self.browse.filters)
-            },
-            None => Query {
-                everything,
-                offset: 0,
-                limit: PAGE,
-                filters: self.browse.filters.clone(),
-                ..Query::new(self.text.text(), self.kind)
-            },
+        Query {
+            everything,
+            offset: 0,
+            limit: PAGE,
+            filters: self.browse.filters.clone(),
+            ..Query::new(self.text.text(), self.kind)
         }
     }
 
@@ -691,19 +666,13 @@ impl Mods {
         self.results_list.reset();
     }
 
-    fn set_target(
-        &mut self,
-        instance_id: Option<String>,
-        home: Option<PathBuf>,
-        java: Option<Target>,
-    ) -> bool {
-        let changed = self.instance_id != instance_id || self.home != home || self.java != java;
+    fn set_target(&mut self, instance_id: Option<String>, home: Option<PathBuf>) -> bool {
+        let changed = self.instance_id != instance_id || self.home != home;
         if changed {
             self.reset_browse_context();
             self.update_check += 1;
             self.instance_id = instance_id;
             self.home = home;
-            self.java = java;
         }
         changed
     }
@@ -757,7 +726,7 @@ impl Mods {
     }
 
     fn can_show_everything(&self) -> bool {
-        self.source() == SourceId::Modrinth && self.java.is_none() && self.kind != PackKind::Shader
+        self.source() == SourceId::Modrinth && self.kind != PackKind::Shader
     }
 
     pub(super) fn about(&self, p: &Project) -> Option<&horizon::fit::About> {
@@ -780,7 +749,6 @@ impl Mods {
 
     fn can_filter_build(&self) -> bool {
         self.source() == SourceId::Horizon
-            && self.java.is_none()
             && matches!(
                 self.kind,
                 PackKind::Mod | PackKind::Modpack | PackKind::Shader
@@ -793,8 +761,7 @@ impl Mods {
             return p.blocked.is_none()
                 && (!self.about.contains_key(&p.id) || self.about(p).is_some_and(|a| a.checking));
         }
-        self.java_for(p.kind).is_none()
-            && p.kind == PackKind::Mod
+        p.kind == PackKind::Mod
             && p.source != SourceId::Horizon
             && matches!(
                 self.checks.get(&(p.source, p.id.clone())),
@@ -815,11 +782,7 @@ impl Mods {
                 && self
                     .about(p)
                     .is_some_and(|a| a.verdict == horizon::fit::Verdict::Incompatible);
-            if p.kind == PackKind::Mod
-                && !ruled_out
-                && p.source == SourceId::Horizon
-                && can_install_in(p.kind, p.source, self.java.as_ref())
-            {
+            if p.kind == PackKind::Mod && !ruled_out && p.source == SourceId::Horizon {
                 p.support()
             } else {
                 self.support(p)
@@ -839,20 +802,8 @@ impl Mods {
         self.checks.clear();
     }
 
-    /// How well a result runs: a Java mod's from its check once it has one. In a Java
-    /// instance, a result was searched for its version and loader: installing checks the file.
+    /// How well a result runs: a Java mod's from its check once it has one.
     pub(super) fn support(&self, p: &Project) -> Support {
-        if !can_install_in(p.kind, p.source, self.java.as_ref()) {
-            return Support::No(
-                tr("This pack cannot be installed in the selected instance.").into(),
-            );
-        }
-        if self.java_for(p.kind).is_some() {
-            return match &p.blocked {
-                Some(why) => Support::No(why.clone()),
-                None => Support::Works,
-            };
-        }
         let metadata = p.support();
         if p.kind == PackKind::Mod && p.source == SourceId::Horizon && metadata.installable() {
             return match self.about(p) {
@@ -884,7 +835,7 @@ impl Mods {
     }
 
     pub(super) fn needs_pack_review(&self, p: &Project) -> bool {
-        reviews_resource_pack(p.kind, p.source, self.java.as_ref())
+        reviews_resource_pack(p.kind, p.source)
     }
 
     pub(super) fn pagination(&self) -> Option<Pagination> {
@@ -1324,7 +1275,6 @@ impl Launcher {
             return;
         };
         let (tx, search) = (m.tx.clone(), m.search);
-        let java = m.java_for(m.kind).filter(|_| m.named()).cloned();
         let discovery = Arc::downgrade(&m.discovery);
         let retained = (source == SourceId::Horizon)
             .then(|| m.shown.as_ref().map(|p| p.id.clone()))
@@ -1345,13 +1295,7 @@ impl Launcher {
                 .flatten();
             let result = browser::source(source)
                 .ok_or_else(|| trf("{source} isn't set up.", &[("source", source.label())]))
-                .and_then(|s| {
-                    let mut page = s.search_page(&query)?;
-                    if let Some(target) = &java {
-                        target.mark(&mut page.projects, |p| s.versions(p));
-                    }
-                    Ok(page)
-                });
+                .and_then(|s| s.search_page(&query));
             let ids: Vec<_> = match (&result, source) {
                 (Ok(page), SourceId::Horizon) if page.projects.is_empty() => {
                     // picked_project keeps the last card. Its previous worker expired
@@ -1504,17 +1448,6 @@ impl Launcher {
             self.mods.message = Some(Err(tr("Wait for the current operation to finish.").into()));
             return;
         };
-        if self.mods.java.is_some() {
-            let on = !java_instance::is_on(&home, e);
-            self.mods.message = Some(java_instance::set_on(&home, e, on).map(|()| {
-                format!(
-                    "{} is {}. The game reads this when it starts.",
-                    e.title,
-                    if on { "on" } else { "off" }
-                )
-            }));
-            return;
-        }
         let Some(id) = horizon::mod_id(e) else {
             return;
         };
@@ -1547,9 +1480,6 @@ impl Launcher {
     /// a cached check answers at once, else the jar is downloaded and read.
     pub(super) fn mods_check(&mut self, found: Vec<Project>) {
         let m = &mut self.mods;
-        if m.java.is_some() {
-            return;
-        }
         let todo: Vec<Project> = found
             .into_iter()
             .filter(|p| p.kind == PackKind::Mod && p.source != SourceId::Horizon)
@@ -1641,27 +1571,20 @@ impl Launcher {
             return;
         }
         let tx = self.mods.tx.clone();
-        let java = self.mods.java.clone();
         let home = self.mods.home();
         std::thread::spawn(move || {
             // One for all of them: each would read the game's mod calls again.
-            let _game = java
-                .is_none()
-                .then(|| horizon_launcher::game_shader_api::for_home(&home));
+            let _game = horizon_launcher::game_shader_api::for_home(&home);
             let mut found = HashMap::new();
             for e in entries {
-                // A Horizon row whose file is missing offers Remove, not an update. (A Java
-                // instance's jar turned off is renamed: its recorded file isn't there.)
-                if java.is_none() && installed::file_missing(&home, &e) {
+                // A row whose file is missing offers Remove, not an update.
+                if installed::file_missing(&home, &e) {
                     continue;
                 }
                 let Some(source) = browser::source(e.source) else {
                     continue;
                 };
-                let newer = match &java {
-                    Some(target) => java_instance::update_for(&*source, target, &home, &e),
-                    None => installed::update_for(&*source, &home, &e),
-                };
+                let newer = installed::update_for(&*source, &home, &e);
                 if let Ok(Some(v)) = newer {
                     let offer = installed::Offer::new(&e, &v);
                     found.insert(
@@ -1690,7 +1613,7 @@ impl Launcher {
             .installed
             .iter()
             .filter(|e| goes_forward(&self.mods.updates, e))
-            .filter(|e| self.mods.java.is_some() || !installed::file_missing(&home, e))
+            .filter(|e| !installed::file_missing(&home, e))
             .collect();
         todo.dedup_by(|a, b| a.source == b.source && a.project == b.project);
         todo
@@ -1712,7 +1635,6 @@ impl Launcher {
         self.mods.busy = Some(("all".into(), tr("Updating…").into(), 0.));
         let tx = self.mods.tx.clone();
         let home = self.mods.home();
-        let java = self.mods.java.clone();
         let instance = self
             .selected_instance()
             .map_or_else(|| tr("Horizon").to_owned(), |i| i.name.clone());
@@ -1742,7 +1664,7 @@ impl Launcher {
                         )
                     })
                     .and_then(|source| {
-                        if reviews_resource_pack(entry.kind, entry.source, java.as_ref()) {
+                        if reviews_resource_pack(entry.kind, entry.source) {
                             return installed::update_modrinth_resource_pack(
                                 &*source,
                                 &entry,
@@ -1762,19 +1684,13 @@ impl Launcher {
                             );
                         }
                         let p = source.project(&entry.project)?;
-                        if p.kind != entry.kind || !can_install_in(p.kind, p.source, java.as_ref())
-                        {
+                        if p.kind != entry.kind {
                             return Err(tr(
                                 "This pack cannot be installed in the selected instance.",
                             )
                             .into());
                         }
-                        match &java {
-                            Some(target) => {
-                                java_instance::install(&*source, target, &p, &home, &step)
-                            }
-                            None => installed::update(&*source, &p, &home, &step),
-                        }
+                        installed::update(&*source, &p, &home, &step)
                     });
                 match updated {
                     Ok(entries) => {
@@ -1827,16 +1743,7 @@ impl Launcher {
             return;
         };
         let (source, id) = request.item();
-        if !can_install_in(kind, source, self.mods.java.as_ref()) {
-            self.mods.message = Some(Err(tr(
-                "This pack cannot be installed in the selected instance.",
-            )
-            .into()));
-            return;
-        }
-        if matches!(request, InstallRequest::Installed(..))
-            && reviews_resource_pack(kind, source, self.mods.java.as_ref())
-        {
+        if matches!(request, InstallRequest::Installed(..)) && reviews_resource_pack(kind, source) {
             if let Some(entry) = self
                 .mods
                 .installed
@@ -1935,7 +1842,6 @@ impl Launcher {
             .map(|tag| backend::resources(tag));
         let tx = self.mods.tx.clone();
         let home = self.mods.home();
-        let java = self.mods.java.clone();
         let instance = self
             .selected_instance()
             .map_or_else(|| "Horizon".to_string(), |i| i.name.clone());
@@ -1957,24 +1863,10 @@ impl Launcher {
                         Some(p) => p,
                         None => source.project(&id)?,
                     };
-                    if p.kind != kind || !can_install_in(p.kind, p.source, java.as_ref()) {
+                    if p.kind != kind {
                         return Err(
                             tr("This pack cannot be installed in the selected instance.").into(),
                         );
-                    }
-                    if let Some(target) = java.as_ref().filter(|t| t.takes(p.kind)) {
-                        let done = java_instance::install(&*source, target, &p, &home, &progress)?;
-                        let (main, deps) = split_installed_names(&done, &p.id);
-                        return Ok(match deps {
-                            Some(deps) => trf(
-                                "Installed {main} and dependencies ({deps}), checksums checked.",
-                                &[("main", &main), ("deps", &deps)],
-                            ),
-                            None => trf(
-                                "Installed {mods}, checksums checked.",
-                                &[("mods", &main)],
-                            ),
-                        });
                     }
                     if p.kind == PackKind::DataPack {
                         let (world, name) = world.ok_or_else(|| {
@@ -2225,13 +2117,12 @@ impl Launcher {
         let instance = self.selected_instance();
         let id = instance.map(|i| i.id.clone());
         let home = instance.map(|i| i.home.clone());
-        let java = instance.and_then(|i| i.java.as_ref()).map(|j| j.target());
-        let target_changed = self.mods.set_target(id, home, java);
+        let target_changed = self.mods.set_target(id, home);
         // The instance moved to another Horizon (picked, or an update it follows): the versions
         // that fit change, so look for updates again.
         let plays = self.selected().cloned();
         let build_changed = self.mods.set_build(plays);
-        if self.mods.loaded && !target_changed && self.mods.java.is_none() && build_changed {
+        if self.mods.loaded && !target_changed && build_changed {
             self.mods.updates.clear();
             self.mods_check_updates();
         }
@@ -2295,7 +2186,7 @@ impl Launcher {
 
     /// The source control is shared by the Glass and Blocks layouts.
     pub(super) fn mods_source_switch(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        switches(self.mods.kind, self.mods.java.is_some()).then(|| {
+        switches(self.mods.kind).then(|| {
             let this = cx.entity().downgrade();
             segments(
                 "mods-sources",
@@ -2364,11 +2255,8 @@ impl Launcher {
             self.mods.message = Some(busy.clone());
             return busy;
         };
-        let removed = match self.mods.java {
-            Some(_) => java_instance::remove(&home, id),
-            None => installed::remove(&home, id),
-        }
-        .map(|e| trf("Removed {name}.", &[("name", &e.title)]));
+        let removed =
+            installed::remove(&home, id).map(|e| trf("Removed {name}.", &[("name", &e.title)]));
         if removed.is_ok() {
             self.instance_mods_changed();
         }
@@ -2623,7 +2511,7 @@ impl Launcher {
         let entries: Vec<&installed::Entry> = entries_with_deps.iter().map(|(e, _)| *e).collect();
         let dep_statuses: Vec<installed::DependencyStatus> =
             entries_with_deps.into_iter().map(|(_, s)| s).collect();
-        let native_entries = if kind == PackKind::Mod && self.mods.java.is_none() {
+        let native_entries = if kind == PackKind::Mod {
             self.native_files()
         } else {
             Vec::new()
@@ -2631,11 +2519,10 @@ impl Launcher {
         if entries.is_empty() && native_entries.is_empty() {
             return None;
         }
-        let mods_list = (kind == PackKind::Mod && self.mods.java.is_none())
-            .then(|| java::mods_list(&self.mods.home()));
+        let mods_list = (kind == PackKind::Mod).then(|| java::mods_list(&self.mods.home()));
         let busy = self.mods.busy.is_some();
-        let native = native_status::asks_for_build(&native_entries)
-            || self.mods.java.is_none() && self.tracked_asks_for_build(&entries);
+        let native =
+            native_status::asks_for_build(&native_entries) || self.tracked_asks_for_build(&entries);
         let left_out = if native {
             self.native_left_out()
         } else {
@@ -2654,7 +2541,7 @@ impl Launcher {
             let e = entries[i];
             let dep_status = &dep_statuses[i];
             let key = (e.source, e.project.clone());
-            let is_native = self.mods.java.is_none() && native_status::is_native_file(&e.file);
+            let is_native = native_status::is_native_file(&e.file);
             // Many buttons take a second line rather than the mod's name.
             let mut right = div()
                 .flex()
@@ -2729,17 +2616,12 @@ impl Launcher {
                 this.mods_remove_click(id.clone());
                 cx.notify();
             }));
-            let on = match &self.mods.java {
-                _ if e.kind != PackKind::Mod => None,
-                Some(_) => Some(java_instance::is_on(&self.mods.home(), e)),
-                None if e.source == SourceId::Horizon => Some(horizon::mod_id(e).is_some_and(
-                    |id| match mods_list.as_deref() {
-                        Some(list) => java::is_enabled_in(list, id),
-                        None => java::is_enabled(&self.mods.home(), id),
-                    },
-                )),
-                None => None,
-            };
+            let on = (e.kind == PackKind::Mod && e.source == SourceId::Horizon).then(|| {
+                horizon::mod_id(e).is_some_and(|id| match mods_list.as_deref() {
+                    Some(list) => java::is_enabled_in(list, id),
+                    None => java::is_enabled(&self.mods.home(), id),
+                })
+            });
             if let Some(on) = on {
                 let entry = e.clone();
                 right = right.child(
@@ -3004,9 +2886,9 @@ pub(super) struct AutoTarget {
 /// profile, whose pack pins its mods.
 fn auto_context(instance: &instances::Instance) -> Option<horizon::auto::Context> {
     let pack = instance.id.starts_with("pack:") || instance.id.starts_with("port:");
-    let (false, None) = (pack, &instance.java) else {
+    if pack {
         return None;
-    };
+    }
     Some(horizon::auto::Context {
         in_pack: horizon::auto::in_pack(&instance.home),
     })
@@ -3061,34 +2943,22 @@ fn source_for(kind: PackKind) -> SourceId {
     }
 }
 
-fn switches(kind: PackKind, java: bool) -> bool {
-    !java
-        && matches!(
-            kind,
-            PackKind::ResourcePack | PackKind::Shader | PackKind::DataPack
-        )
+fn switches(kind: PackKind) -> bool {
+    matches!(
+        kind,
+        PackKind::ResourcePack | PackKind::Shader | PackKind::DataPack
+    )
 }
 
-fn browse_source(kind: PackKind, picked: SourceId, java: Option<&Target>) -> SourceId {
-    match java {
-        Some(target) if target.takes(kind) => SourceId::Modrinth,
-        Some(_) => SourceId::Horizon,
-        None if switches(kind, false) => picked,
-        None => source_for(kind),
+fn browse_source(kind: PackKind, picked: SourceId) -> SourceId {
+    match switches(kind) {
+        true => picked,
+        false => source_for(kind),
     }
 }
 
-fn can_install_in(kind: PackKind, source: SourceId, java: Option<&Target>) -> bool {
-    match (java, kind) {
-        (Some(_), PackKind::Shader) => false,
-        (Some(_), PackKind::Mod | PackKind::ResourcePack) => source != SourceId::Horizon,
-        (Some(_), PackKind::Modpack | PackKind::DataPack) => source == SourceId::Horizon,
-        (None, _) => true,
-    }
-}
-
-fn reviews_resource_pack(kind: PackKind, source: SourceId, java: Option<&Target>) -> bool {
-    java.is_none() && kind == PackKind::ResourcePack && source == SourceId::Modrinth
+fn reviews_resource_pack(kind: PackKind, source: SourceId) -> bool {
+    kind == PackKind::ResourcePack && source == SourceId::Modrinth
 }
 
 /// Whether a done line fits the toast whole: one line, short enough not to be cut off in the
@@ -3379,17 +3249,6 @@ mod tests {
                 mods.submitted = Some(mods.new_query());
                 assert!(!mods.filtered_pack_defaults());
             }
-            mods.set_kind(PackKind::ResourcePack);
-            mods.set_target(
-                Some("java".into()),
-                None,
-                Some(Target {
-                    minecraft: "1.21.1".into(),
-                    loader: Some("fabric".into()),
-                }),
-            );
-            mods.submitted = Some(mods.new_query());
-            assert!(!mods.filtered_pack_defaults());
         });
     }
 
@@ -3413,7 +3272,7 @@ mod tests {
             assert_eq!(mods.fit_label(&p), Some("Unchecked"));
             assert_eq!(mods.shown(), [0]);
             let old = Arc::downgrade(&mods.discovery);
-            mods.set_target(Some("other".into()), None, None);
+            mods.set_target(Some("other".into()), None);
             assert!(old.upgrade().is_none());
             assert!(mods.checking(&p));
         });
@@ -3452,7 +3311,7 @@ mod tests {
     fn changing_build_on_the_same_instance_refreshes_the_registry(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             let mut mods = Mods::new(cx);
-            mods.set_target(Some("home".into()), None, None);
+            mods.set_target(Some("home".into()), None);
             for kind in [PackKind::Mod, PackKind::Shader] {
                 mods.set_kind(kind);
                 mods.set_build(Some("build-a".into()));
@@ -3490,7 +3349,7 @@ mod tests {
     fn empty_results_after_switching_instances_drop_the_cached_card(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             let mut mods = Mods::new(cx);
-            mods.set_target(Some("horizon".into()), Some(PathBuf::from("horizon")), None);
+            mods.set_target(Some("horizon".into()), Some(PathBuf::from("horizon")));
             mods.set_kind(PackKind::Shader);
             mods.source = SourceId::Modrinth;
             let mut project = project(PackKind::Shader, SourceId::Modrinth);
@@ -3500,30 +3359,6 @@ mod tests {
             assert!(mods.picked_project().is_some());
             mods.results.clear();
             assert!(mods.picked_project().is_some());
-
-            let java = Target {
-                minecraft: "1.21.1".into(),
-                loader: Some("fabric".into()),
-            };
-            mods.set_target(
-                Some("fabric".into()),
-                Some(PathBuf::from("fabric")),
-                Some(java.clone()),
-            );
-            mods.searched = true;
-            assert!(mods.picked_project().is_none());
-            assert!(mods.shown.is_none());
-            assert!(!can_install_in(
-                PackKind::Shader,
-                SourceId::Modrinth,
-                Some(&java)
-            ));
-            assert!(can_install_in(
-                PackKind::ResourcePack,
-                SourceId::Modrinth,
-                Some(&java)
-            ));
-            assert!(can_install_in(PackKind::Shader, SourceId::Modrinth, None));
         });
     }
 
@@ -3531,71 +3366,24 @@ mod tests {
     fn pack_tabs_show_source_controls_for_the_right_context(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             let mut mods = Mods::new(cx);
-            let java = Target {
-                minecraft: "1.21.1".into(),
-                loader: Some("fabric".into()),
-            };
-            for (kind, default, switch, everything, java_source) in [
-                (
-                    PackKind::Mod,
-                    SourceId::Horizon,
-                    false,
-                    false,
-                    SourceId::Modrinth,
-                ),
-                (
-                    PackKind::Modpack,
-                    SourceId::Horizon,
-                    false,
-                    false,
-                    SourceId::Horizon,
-                ),
-                (
-                    PackKind::ResourcePack,
-                    SourceId::Modrinth,
-                    true,
-                    true,
-                    SourceId::Modrinth,
-                ),
-                (
-                    PackKind::Shader,
-                    SourceId::Horizon,
-                    true,
-                    false,
-                    SourceId::Horizon,
-                ),
-                (
-                    PackKind::DataPack,
-                    SourceId::Modrinth,
-                    true,
-                    true,
-                    SourceId::Horizon,
-                ),
+            for (kind, default, switch, everything) in [
+                (PackKind::Mod, SourceId::Horizon, false, false),
+                (PackKind::Modpack, SourceId::Horizon, false, false),
+                (PackKind::ResourcePack, SourceId::Modrinth, true, true),
+                (PackKind::Shader, SourceId::Horizon, true, false),
+                (PackKind::DataPack, SourceId::Modrinth, true, true),
             ] {
                 assert_eq!(source_for(kind), default);
                 mods.kind = kind;
                 for picked in [SourceId::Horizon, SourceId::Modrinth] {
                     mods.source = picked;
-                    mods.java = None;
                     assert_eq!(mods.source(), if switch { picked } else { default });
-                    assert_eq!(
-                        switches(kind, mods.java.is_some()),
-                        switch,
-                        "{kind:?} {picked:?}"
-                    );
+                    assert_eq!(switches(kind), switch, "{kind:?} {picked:?}");
                     assert_eq!(
                         mods.can_show_everything(),
                         everything && picked == SourceId::Modrinth,
                         "{kind:?} {picked:?}"
                     );
-
-                    mods.java = Some(java.clone());
-                    assert_eq!(mods.source(), java_source);
-                    assert!(
-                        !switches(kind, mods.java.is_some()),
-                        "Java {kind:?} {picked:?}"
-                    );
-                    assert!(!mods.can_show_everything(), "Java {kind:?} {picked:?}");
                 }
             }
         });
@@ -3672,41 +3460,6 @@ mod tests {
         };
         assert_eq!(shown(&results, false, support), [1, 3]);
         assert_eq!(shown(&results, true, support), [0, 1, 2, 3]);
-    }
-
-    #[gpui::test]
-    fn java_instance_hides_horizon_shaders_unless_show_everything_is_on(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.update(|cx| {
-            let mut mods = Mods::new(cx);
-            let shader = Project {
-                source: SourceId::Horizon,
-                id: "aurora".into(),
-                slug: "aurora".into(),
-                title: "Aurora".into(),
-                summary: String::new(),
-                author: String::new(),
-                downloads: 0,
-                page: String::new(),
-                icon: None,
-                license: String::new(),
-                kind: PackKind::Shader,
-                game_versions: vec!["26.3".into()],
-                loaders: vec!["horizon".into()],
-                built_for: None,
-                blocked: None,
-            };
-            mods.kind = PackKind::Shader;
-            mods.results = vec![shader];
-            mods.java = Some(Target {
-                minecraft: "1.21.1".into(),
-                loader: Some("fabric".into()),
-            });
-            assert!(mods.shown().is_empty());
-            mods.everything = true;
-            assert_eq!(mods.shown(), [0]);
-        });
     }
 
     #[test]

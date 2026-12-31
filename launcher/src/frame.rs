@@ -295,14 +295,9 @@ impl Launcher {
             .child(div().relative().children(self.glass_instance_menu(cx)))
     }
 
-    /// The selected instance's game: its loader or Vanilla with the Minecraft version, or
-    /// Horizon's build and the Minecraft it plays.
+    /// Horizon's build of the selected instance and the Minecraft it plays.
     fn sidebar_plays(&self) -> Option<String> {
         let instance = self.selected_instance()?;
-        if let Some(java) = &instance.java {
-            let loader = java.loader.as_ref().map_or("Vanilla", |l| l.kind.name());
-            return Some(format!("{loader} {}", java.minecraft));
-        }
         let Some(tag) = self.version_of(instance) else {
             return Some(tr("No version installed").to_string());
         };
@@ -314,15 +309,12 @@ impl Launcher {
         })
     }
 
-    /// The line under the name: for a Horizon instance, what opens the version menu.
+    /// The line under the name, which opens the version menu.
     fn sidebar_version(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let line = self.sidebar_plays()?;
         let text = ui::text(13., FontWeight::NORMAL, ink::QUIET)
             .min_w_0()
             .truncate();
-        if self.selected_instance().is_none_or(|i| i.java.is_some()) {
-            return Some(div().mt(px(2.)).child(text.child(line)));
-        }
         let trigger = div()
             .id("sidebar-version")
             .flex()
@@ -349,9 +341,8 @@ impl Launcher {
 
     /// Play for the selected instance, on any page; None while no version is installed.
     fn sidebar_play(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let java = self.selected_instance().is_some_and(|i| i.java.is_some());
-        let tag = (self.selected().cloned()).or_else(|| java.then(String::new))?;
-        let ready = java || backend::is_prepared(&tag);
+        let tag = self.selected().cloned()?;
+        let ready = backend::is_prepared(&tag);
         Some(self.play_group(&tag, ready, cx))
     }
 
@@ -858,8 +849,8 @@ impl Launcher {
             }
             // A Horizon instance with no icon of its own: its initial on a colour of the
             // picker's, the same each time for the same instance, so several read apart in
-            // the menu. Java and modded ones keep their game's or loader's mark.
-            None if i.java.is_none() && i.kind != InstanceKind::Port => {
+            // the menu. Ported modpacks keep their loader's mark.
+            None if i.kind != InstanceKind::Port => {
                 colour = colour_by_id(&i.id);
             }
             None => {

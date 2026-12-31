@@ -47,7 +47,7 @@ impl Launcher {
             .filter(|i| {
                 use horizon_launcher::instances::Kind;
                 match i.kind {
-                    Kind::Default | Kind::Own => i.java.is_none(),
+                    Kind::Default | Kind::Own => true,
                     Kind::Pack => {
                         instances_page::registry_pack_on_home(&self.instances.list, &i.work)
                             .is_some()
@@ -177,9 +177,7 @@ impl Launcher {
             .is_some_and(|i| self.native_for.as_deref() == Some(i.id.as_str()));
         let building = mine && self.native_step.is_some();
         // Native mods that changed since the last build: Play builds them first, one button.
-        let mods = self
-            .selected_instance()
-            .filter(|i| i.java.is_none() && !building);
+        let mods = self.selected_instance().filter(|_| !building);
         // While a switched mod is read again, the button keeps its look; a press waits for it.
         let mod_state = mods.and_then(|i| self.native_state_shown(i, cx));
         let needs_build = matches!(

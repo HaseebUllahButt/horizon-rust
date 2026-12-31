@@ -335,7 +335,6 @@ impl Launcher {
             manage_sticky: sticky::Sticky::default(),
             list_menu: None,
             instance_mods: Default::default(),
-            mod_preview: Default::default(),
             project_icons: Default::default(),
             play_pressed: None,
             play_spawned: None,
@@ -371,7 +370,6 @@ impl Launcher {
             world_packs: datapacks_page::WorldPacks::default(),
             export: None,
             launch: None,
-            memory_slider: Default::default(),
             importing: Default::default(),
             console: Default::default(),
             aside: while_playing::Aside::new(window.window_handle()),
@@ -391,9 +389,8 @@ impl Launcher {
         if this.bench.is_some() {
             this.perf.keep_local_log(false);
         }
-        // The motion specimen is a local UI check; skip startup network, keychain and
-        // background install work while it is open.
-        if !specimen::wanted() {
+        // Window tests in a child process start no network, keychain or install work.
+        if !(cfg!(test) && std::env::var_os("HORIZON_TEST_NO_STARTUP").is_some()) {
             let tx = this.tx.clone();
             this.read_owner();
             std::thread::spawn(move || {
@@ -422,17 +419,9 @@ impl Launcher {
                     .cloned()
                     .zip(this.selected_instance().map(|i| i.id.clone()));
             }
-            // `HORIZON_LAUNCHER_PAGE=new-instance`: the dialog open on Modded, for screenshots
-            // (`new-instance-horizon`, `new-instance-vanilla`: on those).
-            let kind = match std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() {
-                Ok("new-instance") => Some(new_instance::NewKind::Modded),
-                Ok("new-instance-horizon") => Some(new_instance::NewKind::Horizon),
-                Ok("new-instance-vanilla") => Some(new_instance::NewKind::Vanilla),
-                _ => None,
-            };
-            if let Some(kind) = kind {
+            // `HORIZON_LAUNCHER_PAGE=new-instance`: the dialog open, for screenshots.
+            if std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("new-instance") {
                 this.open_instance_dialog(None);
-                this.pick_kind(kind, cx);
             }
             if std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("edit-instance") {
                 this.sheet_tab = glass_sheet::SheetTab::from_env().unwrap_or_default();
@@ -447,7 +436,6 @@ impl Launcher {
                 this.wardrobe_preview();
             }
             // What the game and the launcher kept, if the player allows it and there is a server.
-            this.mod_preview_from_env();
             telemetry::send_in_background();
             if horizon_telemetry::endpoint().is_some() {
                 cx.on_next_frame(window, move |this, _, cx| {

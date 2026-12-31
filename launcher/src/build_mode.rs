@@ -47,14 +47,6 @@ impl NativeRowSnapshot {
 }
 
 impl NativeStateMemo {
-    pub(super) fn preview(state: State, unbuilt: Vec<String>) -> Self {
-        Self {
-            state: Some(state),
-            unbuilt,
-            ..Self::default()
-        }
-    }
-
     /// The unbuilt ids to show, of the same read as [`Self::shown`].
     fn shown_unbuilt(&self) -> &[String] {
         match (&self.state, &self.before) {
@@ -222,9 +214,6 @@ impl Launcher {
 
     /// The mods the selected instance's native build left out, as the build recorded them.
     pub(super) fn native_left_out(&self) -> Vec<native_mods::LeftOut> {
-        if self.mod_preview.active {
-            return self.mod_preview.left_out.clone();
-        }
         self.selected_instance()
             .and_then(|instance| self.version_of(instance))
             .and_then(|version| self.native_build_of(version))
@@ -285,9 +274,6 @@ impl Launcher {
         pal: Pal,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if let Some(check) = self.mod_preview.update.clone() {
-            return Some(self.update_panel(check, "nightly-2026-11-10", String::new(), pal, cx));
-        }
         if self.native_step.is_some() || self.settings.native_mods_allowed_at.is_none() {
             return None;
         }
@@ -485,9 +471,6 @@ impl Launcher {
         instance: &instances::Instance,
         cx: &mut Context<Self>,
     ) -> Option<State> {
-        if let Some(state) = self.mod_preview.state.filter(|_| self.mod_preview.active) {
-            return Some(state);
-        }
         let version = self.version_of(instance).cloned();
         let home = self.mods.home();
         let profile = Profile::Optimized;
@@ -592,7 +575,6 @@ impl Launcher {
     /// Whether the selected Horizon instance's native mods are being read: Play waits for them.
     pub(super) fn native_state_pending(&self, cx: &mut Context<Self>) -> bool {
         self.selected_instance()
-            .filter(|i| i.java.is_none())
             .is_some_and(|i| self.native_state_of(i, cx).is_none())
     }
 
@@ -1184,9 +1166,6 @@ impl Launcher {
 
     /// Each turned-on native mod's route; filesystem and release reads never run while drawing.
     pub(super) fn native_routes(&self, cx: &mut Context<Self>) -> native_mods::Routes {
-        if self.mod_preview.active {
-            return self.mod_preview.routes.clone();
-        }
         let home = self.mods.home();
         let plays = self
             .selected_instance()

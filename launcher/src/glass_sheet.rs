@@ -5,9 +5,8 @@
 use super::*;
 use crate::glass_instance::section;
 use crate::glass_ui::{self as ui, white};
-use horizon_launcher::instances::{Icon, Instance, Kind as InstanceKind, Plays};
+use horizon_launcher::instances::{Icon, Instance, Kind as InstanceKind};
 use horizon_theme::glass::{ink, radius};
-use new_instance::NewKind;
 use servers_page::Field;
 
 /// The sheet's sections.
@@ -102,19 +101,14 @@ struct Draft {
     icon: Option<Icon>,
     /// A picture chosen, or the saved one removed.
     picture: bool,
-    /// The Horizon pin, ignored while playing Java.
+    /// The Horizon pin.
     pin: Option<String>,
-    plays: Plays,
-    /// Whether a Horizon instance's game arguments were edited.
+    /// Whether the instance's game arguments were edited.
     game_args: bool,
-    /// A Java instance's arguments and window size.
-    java: (String, (String, String)),
     /// The hook fields (before, wrapper, after, variables), once the Hooks section was opened.
     hooks: Option<[String; 4]>,
     /// The Linux switches, once one was flipped.
     switches: Option<[bool; 3]>,
-    /// A Java instance's maximum memory, once changed; Err while the box holds no size.
-    memory: Result<Option<u32>, ()>,
 }
 
 impl Draft {
@@ -130,25 +124,8 @@ impl Draft {
             || self.group != saved.group.clone().unwrap_or_default()
             || self.icon != saved.icon
             || self.picture;
-        let installation = self.plays != Plays::of(saved)
-            || (self.plays == Plays::Horizon && self.pin != saved.version);
-        let launch = saved.java.as_ref().is_some_and(|j| {
-            self.java
-                != (
-                    j.jvm_args.trim().to_string(),
-                    j.window
-                        .map(|(w, h)| (w.to_string(), h.to_string()))
-                        .unwrap_or_default(),
-                )
-                || match self.memory {
-                    Ok(memory) => memory.is_some_and(|mb| {
-                        mb != j.memory_mb.unwrap_or(instances::DEFAULT_MEMORY_MB)
-                    }),
-                    // Text that isn't a size is still an edit, kept until it is fixed.
-                    Err(()) => true,
-                }
-        });
-        let launch = launch || self.game_args;
+        let installation = self.pin != saved.version;
+        let launch = self.game_args;
         let l = &saved.launch;
         let hooks = self.hooks.as_ref().is_some_and(|typed| *typed != hooks)
             || self
@@ -194,20 +171,10 @@ impl Launcher {
                 None => false,
             },
             pin: d.pin.clone(),
-            plays: self.draft_plays(saved).unwrap_or_else(|| Plays::of(saved)),
-            game_args: saved.java.is_none()
-                && self.servers.value(Field::GameArgs).trim()
-                    != saved.launch.game_args(&self.settings.game_args).trim(),
-            java: (
-                self.servers.value(Field::JavaArgs).trim().to_string(),
-                (
-                    self.servers.value(Field::WindowWidth).trim().to_string(),
-                    self.servers.value(Field::WindowHeight).trim().to_string(),
-                ),
-            ),
+            game_args: self.servers.value(Field::GameArgs).trim()
+                != saved.launch.game_args(&self.settings.game_args).trim(),
             hooks: self.hooks_typed(&saved.id),
             switches: self.switches_typed(&saved.id),
-            memory: self.sheet_memory(),
         };
         draft.changed(saved)
     }
@@ -216,7 +183,7 @@ impl Launcher {
     pub(super) fn instance_sheet(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t = self.theme;
         let d = self.instances.dialog.as_ref()?;
-        let (busy, error, kind, discarding) = (d.busy, d.error.clone(), d.java.kind, d.discarding);
+        let (busy, error, discarding) = (d.busy, d.error.clone(), d.discarding);
         let id = d.editing.clone()?;
         let editing = self.instances.list.iter().find(|i| i.id == id).cloned()?;
         // Launch, Hooks and Storage act on the selected instance (`launch_page`, `export_page`).
@@ -269,32 +236,15 @@ impl Launcher {
                             .child(section(tr("Name").into(), None, name).flex_1().min_w_0())
                             .child(section(tr("Group (optional)").into(), None, group_field)),
                     )
-                    .child(self.icon_choice(Some(&editing), kind, cx))
+                    .child(self.icon_choice(Some(&editing), cx))
                     .child(self.sheet_actions(&editing, cx))
                     .children(self.sheet_danger(&editing, cx));
             }
             SheetTab::Installation => {
-                pane = pane.children(self.switch_notice(&editing));
-                if kind == NewKind::Horizon {
-                    pane = pane.child(self.horizon_versions(cx));
-                } else {
-                    self.load_versions(cx);
-                    pane = pane.child(self.minecraft_versions(cx));
-                    if kind == NewKind::Modded {
-                        pane = pane.child(self.loader_choice(cx));
-                    }
-                }
+                pane = pane.child(self.horizon_versions(cx));
             }
             SheetTab::Launch if selected => {
-                pane = pane.children(
-                    self.glass_memory_row(cx)
-                        .map(|row| group(Some(tr("Memory").into()), div().child(row))),
-                );
-                pane = pane.child(if editing.java.is_some() {
-                    self.sheet_java(cx)
-                } else {
-                    self.sheet_game_args(cx)
-                });
+                pane = pane.child(self.sheet_game_args(cx));
             }
             SheetTab::Hooks if selected => {
                 pane = pane.children(self.glass_hooks(cx));
@@ -496,7 +446,7 @@ impl Launcher {
         let (id, name) = (editing.id.clone(), editing.name.clone());
         let own = matches!(editing.kind, InstanceKind::Default | InstanceKind::Own);
         let mut rows = div();
-        if own && editing.java.is_none() {
+        if own {
             let (from, copy_name) = (id.clone(), trf("{name} copy", &[("name", &name)]));
             // The copy is made from the saved instance: edits not saved yet would be left out of
             // it, so they are settled first.
@@ -603,47 +553,6 @@ impl Launcher {
         )
     }
 
-    /// Launch's rows for a Java instance: its own JVM arguments and the game window's size, kept
-    /// by the sheet's Save.
-    fn sheet_java(&mut self, cx: &mut Context<Self>) -> Div {
-        let args = self.field(Field::JavaArgs, tr("For example -XX:+UseZGC"), 560., cx);
-        let width = self.field(Field::WindowWidth, "854", 84., cx).w(px(84.));
-        let height = self.field(Field::WindowHeight, "480", 84., cx).w(px(84.));
-        group(
-            Some(tr("Java and the window").into()),
-            div()
-                .child(ui::setting_row_stacked(
-                    tr("Java arguments"),
-                    Some(
-                        div()
-                            .child(tr("Added to this instance only, split on spaces."))
-                            .into_any_element(),
-                    ),
-                    args.into_any_element(),
-                ))
-                .child(ui::setting_row(
-                    tr("Window size"),
-                    Some(
-                        div()
-                            .child(tr("Width and height the game opens at. Empty: 854 by 480."))
-                            .into_any_element(),
-                    ),
-                    Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(width)
-                            .child(ui::text(13., FontWeight::NORMAL, ink::DIM).child("×"))
-                            .child(height)
-                            .into_any_element(),
-                    ),
-                )),
-        )
-    }
-
-    /// Storage's first row: the space the instance's folder takes (measured on a thread, once
-    /// per opening) and its folder.
     fn sheet_space(&mut self, editing: &Instance, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         if self.sheet_size.as_ref().map(|s| &s.0) != Some(&editing.id) {
@@ -818,7 +727,6 @@ mod tests {
             played: Default::default(),
             last_played: None,
             launch: Default::default(),
-            java: None,
         }
     }
 
@@ -829,45 +737,10 @@ mod tests {
             icon: None,
             picture: false,
             pin: saved.version.clone(),
-            plays: Plays::Horizon,
-            java: (String::new(), (String::new(), String::new())),
             hooks: None,
             switches: None,
             game_args: false,
-            memory: Ok(None),
         }
-    }
-
-    #[test]
-    fn invalid_window_text_still_counts_as_an_unsaved_edit() {
-        let mut saved = saved();
-        saved.java = Some(instances::JavaGame::default());
-        let mut draft = untouched(&saved);
-        draft.plays = Plays::of(&saved);
-        assert!(draft.changed(&saved).is_empty());
-        for (width, height) in [
-            ("bad", ""),
-            ("0", "720"),
-            ("1280", ""),
-            ("4294967296", "720"),
-        ] {
-            draft.java.1 = (width.into(), height.into());
-            assert_eq!(draft.changed(&saved), vec![SheetTab::Launch]);
-        }
-        saved.java.as_mut().unwrap().window = Some((1280, 720));
-        draft.java.1 = ("1280".into(), "720".into());
-        assert!(draft.changed(&saved).is_empty());
-        draft.java.1 .0 = "oops".into();
-        assert_eq!(draft.changed(&saved), vec![SheetTab::Launch]);
-        // Memory set in the sheet waits for Save too; set back to what is saved, it is no edit.
-        draft.java.1 = ("1280".into(), "720".into());
-        draft.memory = Ok(Some(instances::DEFAULT_MEMORY_MB));
-        assert!(draft.changed(&saved).is_empty());
-        draft.memory = Ok(Some(instances::DEFAULT_MEMORY_MB * 2));
-        assert_eq!(draft.changed(&saved), vec![SheetTab::Launch]);
-        // Text in the box that isn't a size is an edit too, until it is fixed.
-        draft.memory = Err(());
-        assert_eq!(draft.changed(&saved), vec![SheetTab::Launch]);
     }
 
     #[test]

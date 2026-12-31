@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 mod transaction;
-pub(super) use transaction::{checked, move_new, staging, write_atomic, FileChange};
+pub(super) use transaction::{staging, write_atomic, FileChange};
 
 pub(crate) const MANIFEST: &str = "mod-browser.json";
 /// The folders the browser installs into: an entry's `file` is always inside one of them.
@@ -54,7 +54,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_deps: Vec<String>,
     /// Required dependencies pinned to one version, project id to version id, recorded at
-    /// install time (a Java instance's Modrinth mods): the installer keeps them at that version.
+    /// install time: the installer keeps them at that version.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pinned_deps: std::collections::BTreeMap<String, String>,
 }
@@ -550,7 +550,7 @@ pub(super) fn put(
         let old = installed.find(p.source, &p.id).cloned();
         if old
             .as_ref()
-            .is_some_and(|o| o.version == step.version.id && still_there(home, o))
+            .is_some_and(|o| o.version == step.version.id && !file_missing(home, o))
         {
             done.push(old.expect("checked"));
             continue;
@@ -582,25 +582,7 @@ pub(super) fn put(
         let stage = staging(home)?;
         let path = source.fetch(file, stage.path(), &|f| progress(&line, f))?;
         let (algo, hash) = file.checksum().expect("fetch checks for one");
-        let previous = old
-            .as_ref()
-            .map(|o| super::java_instance::actual(home, o))
-            .transpose()?;
-        let mut target = relative.clone();
-        if p.kind == Kind::Mod {
-            let disabled = format!("{relative}.disabled");
-            if home
-                .join(&disabled)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-                && previous.as_ref() != Some(&disabled)
-            {
-                return Err(format!("{disabled}: {}", std::io::ErrorKind::AlreadyExists));
-            }
-            if previous.as_ref().is_some_and(|f| f.ends_with(".disabled")) {
-                target = disabled;
-            }
-        }
+        let previous = old.as_ref().map(|o| o.file.clone());
         let entry = Entry {
             source: p.source,
             project: p.id.clone(),
@@ -609,7 +591,7 @@ pub(super) fn put(
             kind: p.kind,
             version: step.version.id.clone(),
             number: step.version.number.clone(),
-            file: relative,
+            file: relative.clone(),
             checksum: format!("{algo}:{hash}"),
             page: p.page.clone(),
             // Asked for by the player once: it stays theirs.
@@ -631,7 +613,7 @@ pub(super) fn put(
         installed.publish(
             home,
             previous.as_deref(),
-            Some((&target, &path)),
+            Some((&relative, &path)),
             None,
             false,
         )?;
@@ -693,13 +675,6 @@ fn remove_matching(
     installed.publish(home, Some(&entry.file), None, settings, directory)?;
     crate::jars::prune_unused(home, &removed_jars);
     Ok(entry)
-}
-
-/// Whether `entry`'s file is still where the list says: an entry whose file
-/// was deleted (or trashed) must be installed again, not reported as done. A
-/// turned-off Java mod keeps its file under `.disabled`.
-fn still_there(home: &Path, entry: &Entry) -> bool {
-    !super::java_instance::is_on(home, entry) || !file_missing(home, entry)
 }
 
 /// Whether `entry`'s file is not found. Any other error reading it is not this.
@@ -985,11 +960,7 @@ pub fn entry_required_deps(home: &Path, entry: &Entry) -> Vec<String> {
 
 /// Computes dependency statuses for all tracked `entries` in `home` (for `mods_page` and
 /// removal confirmation).
-pub fn entries_dependency_status(
-    home: &Path,
-    entries: &[Entry],
-    java_instance: bool,
-) -> Vec<DependencyStatus> {
+pub fn entries_dependency_status(home: &Path, entries: &[Entry]) -> Vec<DependencyStatus> {
     let index = super::horizon::known_index();
     let mods: Vec<InstalledModDeps> = entries
         .iter()
@@ -1006,8 +977,6 @@ pub fn entries_dependency_status(
             let missing = file_missing(home, e);
             let on = if e.kind != Kind::Mod {
                 true
-            } else if java_instance {
-                super::java_instance::is_on(home, e)
             } else {
                 super::horizon::mod_id(e).is_some_and(|id| super::java::is_enabled(home, id))
             };

@@ -447,34 +447,6 @@ pub fn back_tint(r: f32, c: Hsla) -> AnyElement {
     hover_back(0., r, move |d, t| d.bg(c.opacity(c.a * t)))
 }
 
-/// `d`, a card built by [`card`] with its children in, wrapped to rise [`crate::motion::LIFT`] px
-/// on the spring while the pointer is on it. Pressing sinks it [`crate::motion::PRESS`] px instead.
-pub fn lift(id: &SharedString, d: Stateful<Div>) -> AnyElement {
-    crate::hover_move(
-        id,
-        d.active(|s| s.top(px(crate::motion::PRESS))),
-        move |d, t| d.top(px(-crate::motion::LIFT * t)),
-    )
-}
-
-/// The site's card: white at 3.5 %, a quiet 1 px outline, `r` corners, its hover eased by [`lift`].
-/// The look (outline, rise, glow) is [`lift`]'s; a card that should not lift takes this alone.
-pub fn card(id: impl Into<SharedString>, r: f32, t: &Theme) -> Stateful<Div> {
-    let id = id.into();
-    keyboard(
-        track_hover(
-            div()
-                .id(id.clone())
-                .relative()
-                .rounded(px(r))
-                .bg(white(0.035))
-                .cursor_pointer(),
-            id,
-        ),
-        t,
-    )
-}
-
 /// Cuts what a box draws at its straight edges. Use it, never `overflow_hidden`, on a box with
 /// rounded corners: GPUI then clips along the curve, and its Direct3D shader for that draws
 /// nothing at all on some AMD cards (#23691). Whatever reaches a corner rounds itself instead
