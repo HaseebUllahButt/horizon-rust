@@ -18,13 +18,14 @@ layout(local_size_x = 256) in;
 #define TABLE_G 4096u
 #define PROBES 128u
 
-// The palettes: a quad + 1 that has the entry, the first of them once all are in. Then, a bit a quad:
-// whether it is the first of its material, of its grey levels, or an indirect record; and how many of
-// each come before its word.
+// The palettes: a quad + 1 that has the entry, the first of them once all are in. A box's material is in
+// `table_m` too. Then, a bit a quad: whether it is the first of its material, of its box material, of its grey
+// levels, or an indirect record; and how many of each come before its word: materials below box materials in
+// `before_mb`, grey levels below indirect records in `before_gw`.
 shared uint table_m[TABLE_M], table_g[TABLE_G];
-shared uint first_m[WORDS], first_g[WORDS], wide_[WORDS];
-shared uint before_m[WORDS], before_g[WORDS], before_w[WORDS];
-shared uint failed, total_m, total_g, total_w, at_, len_, moved_, base_, narrow_;
+shared uint first_m[WORDS], first_b[WORDS], first_g[WORDS], wide_[WORDS];
+shared uint before_mb[WORDS], before_gw[WORDS];
+shared uint failed, total_m, total_b, total_g, total_w, at_, len_, moved_, base_, narrow_;
 
 uint solid_base, quads;
 
@@ -34,17 +35,22 @@ uint word(uint q, uint k) {
 bool is_cube(uint q) {
     return (word(q, 5u) & (FULL | RECT)) == 0u && word(q, 3u) >> 28 == 0u && word(q, 4u) >> 24 == 0u;
 }
-uvec3 material(uint q) {
-    return uvec3(word(q, 0u), word(q, 2u), word(q, 3u) & 0xFFFFu);
+bool is_box(uint q) {
+    return (word(q, 5u) & (FULL | BOX)) == (FULL | BOX);
 }
-uint hash_m(uvec3 m) {
-    return (m.x ^ m.y * 0x85EBCA6Bu ^ m.z * 0xC2B2AE35u) * 0x9E3779B9u >> 22;
+// A box's has its grey levels, and a bit that keeps it apart from a cube face's.
+uvec4 material(uint q) {
+    bool box = is_box(q);
+    return uvec4(word(q, 0u), word(q, 2u), word(q, 3u) & 0xFFFFu | (box ? 1u << 31 : 0u), box ? word(q, 1u) : 0u);
+}
+uint hash_m(uvec4 m) {
+    return (m.x ^ m.y * 0x85EBCA6Bu ^ m.z * 0xC2B2AE35u ^ m.w * 0x27D4EB2Fu) * 0x9E3779B9u >> 22;
 }
 uint hash_g(uint g) {
     return g * 0x9E3779B9u >> 20;
 }
 void put_m(uint q) {
-    uvec3 mine = material(q);
+    uvec4 mine = material(q);
     uint h = hash_m(mine);
     for (uint i = 0u; i < PROBES; i++, h = (h + 1u) & (TABLE_M - 1u)) {
         uint was = atomicCompSwap(table_m[h], 0u, q + 1u);
@@ -69,7 +75,7 @@ void put_g(uint q) {
     atomicOr(failed, 1u);
 }
 uint find_m(uint q) {
-    uvec3 mine = material(q);
+    uvec4 mine = material(q);
     uint h = hash_m(mine);
     for (uint i = 0u; i < PROBES; i++, h = (h + 1u) & (TABLE_M - 1u))
         if (material(table_m[h] - 1u) == mine) return table_m[h] - 1u;
@@ -81,8 +87,8 @@ uint find_g(uint q) {
         if (word(table_g[h] - 1u, 1u) == mine) return table_g[h] - 1u;
     return 0u;
 }
-// How many bits of the array are set before quad `q`'s, with `bits` and `before` of its word.
-#define RANK(bits, before, q) (before[(q) >> 5] + bitCount(bits[(q) >> 5] & ((1u << ((q) & 31u)) - 1u)))
+// How many bits of the array are set before quad `q`'s, with `bits` and 16 bits of `before` of its word.
+#define RANK(bits, before, shift, q) ((before[(q) >> 5] >> shift & 0xFFFFu) + bitCount(bits[(q) >> 5] & ((1u << ((q) & 31u)) - 1u)))
 
 uint four(uint n) {
     return n + 3u & ~3u;
@@ -103,12 +109,14 @@ void main() {
     if (try_) {
         for (uint i = r; i < TABLE_M; i += 256u) table_m[i] = 0u;
         for (uint i = r; i < TABLE_G; i += 256u) table_g[i] = 0u;
-        for (uint i = r; i < WORDS; i += 256u) first_m[i] = first_g[i] = wide_[i] = 0u;
+        for (uint i = r; i < WORDS; i += 256u) first_m[i] = first_b[i] = first_g[i] = wide_[i] = 0u;
         barrier();
         for (uint q = r; q < quads; q += 256u) {
             if (is_cube(q)) {
                 put_m(q);
                 put_g(q);
+            } else if (is_box(q)) {
+                put_m(q);
             } else {
                 atomicOr(wide_[q >> 5], 1u << (q & 31u));
             }
@@ -116,7 +124,10 @@ void main() {
         barrier();
         for (uint i = r; i < TABLE_M; i += 256u) {
             uint v = table_m[i];
-            if (v != 0u) atomicOr(first_m[(v - 1u) >> 5], 1u << ((v - 1u) & 31u));
+            if (v == 0u) continue;
+            uint q = v - 1u;
+            if (is_box(q)) atomicOr(first_b[q >> 5], 1u << (q & 31u));
+            else atomicOr(first_m[q >> 5], 1u << (q & 31u));
         }
         for (uint i = r; i < TABLE_G; i += 256u) {
             uint v = table_g[i];
@@ -124,36 +135,31 @@ void main() {
         }
         barrier();
         if (r == 0u) {
-            uint m = 0u, g = 0u, w = 0u;
+            uint m = 0u, b = 0u, g = 0u, w = 0u;
             for (uint i = 0u; i < (quads + 31u) / 32u; i++) {
-                before_m[i] = m;
-                before_g[i] = g;
-                before_w[i] = w;
+                before_mb[i] = m | b << 16;
+                before_gw[i] = g | w << 16;
                 m += bitCount(first_m[i]);
+                b += bitCount(first_b[i]);
                 g += bitCount(first_g[i]);
                 w += bitCount(wide_[i]);
             }
             total_m = m;
+            total_b = b;
             total_g = g;
             total_w = w;
         }
         barrier();
         // Where the palettes, the indirect records and what follows them go.
         uint base = four(((quads + 1u) / 2u * 6u + 3u * total_m + 5u) / 6u);
-        uint wide = four(base + (total_g + 5u) / 6u);
+        uint wide = four(base + (total_g + 5u) / 6u) + (4u * total_b + 5u) / 6u;
         uint moved = four(wide + total_w);
         uint len = moved + (clear_at - tail);
-        // A box's distance to its second slot has 16 bits.
-        for (uint q = r; q < quads; q += 256u) {
-            uint w5 = word(q, 5u);
-            if ((w5 & FULL) != 0u && (w5 & BOX) != 0u
-                && moved + (q + (w5 & 0xFFFFu) - tail) - (wide + RANK(wide_, before_w, q)) > 0xFFFFu)
-                atomicOr(failed, 1u);
-        }
-        barrier();
         if (r == 0u) {
-            narrow_ = uint(failed == 0u && total_m <= MATERIALS && total_g <= GRAYS && len < clear_at
-                && base / 4u < 1024u);
+            narrow_ = uint(failed == 0u && total_m <= MATERIALS && total_b <= MATERIALS && total_g <= GRAYS
+                && len < clear_at && base / 4u < 1024u
+                // A box's distance to its second slot has 16 bits.
+                && (total_b == 0u || len <= 1u << 16));
             base_ = base;
             moved_ = moved;
             len_ = narrow_ != 0u ? len : clear_at;
@@ -178,7 +184,7 @@ void main() {
         for (uint i = r; i < 6u * len; i += 256u) narrowed[out_ * 6u + i] = arena[solid_base * 6u + i];
         return;
     }
-    uint base = base_, wide = four(base + (total_g + 5u) / 6u);
+    uint base = base_, box_base = four(base + (total_g + 5u) / 6u), wide = box_base + (4u * total_b + 5u) / 6u;
     // Padding between the parts.
     for (uint i = 3u * quads + r; i < 6u * moved; i += 256u) narrowed[out_ * 6u + i] = 0u;
     for (uint i = r; i < 6u * (clear_at - tail); i += 256u)
@@ -190,21 +196,26 @@ void main() {
         uint w[6];
         [[unroll]] for (uint k = 0u; k < 6u; k++) w[k] = word(q, k);
         if ((wide_[q >> 5] >> (q & 31u) & 1u) != 0u) {
-            uint next = wide + RANK(wide_, before_w, q);
-            if ((w[5] & FULL) != 0u) {
-                // Its distance to its vertices or second slot.
-                bool boxed = (w[5] & BOX) != 0u;
-                uint there = moved + (q + (boxed ? w[5] & 0xFFFFu : w[0]) - tail) - next;
-                if (boxed) w[5] = w[5] & ~0xFFFFu | there;
-                else w[0] = there;
-            }
+            uint next = wide + RANK(wide_, before_gw, 16, q);
+            // Its distance to its vertices.
+            if ((w[5] & FULL) != 0u) w[0] = moved + (q + w[0] - tail) - next;
             [[unroll]] for (uint k = 0u; k < 6u; k++) narrowed[(out_ + next) * 6u + k] = w[k];
             narrowed[to] = next - slot;
             narrowed[to + 1u] = 0u;
             narrowed[to + 2u] = INDIRECT;
+        } else if (is_box(q)) {
+            uint first = find_m(q), b = RANK(first_b, before_mb, 16, first);
+            narrowed[to] = w[5] & ~0xFFFFu | moved + (q + (w[5] & 0xFFFFu) - tail) - slot;
+            narrowed[to + 1u] = w[4];
+            narrowed[to + 2u] = INDIRECT | (3u * (box_base - slot) + 2u * b) << 16 | w[3] >> 16;
+            if (first == q) {
+                uint entry = (out_ + box_base) * 6u + 4u * b;
+                [[unroll]] for (uint k = 0u; k < 3u; k++) narrowed[entry + k] = w[k];
+                narrowed[entry + 3u] = w[3] & 0xFFFFu;
+            }
         } else {
             uint fm = find_m(q), fg = find_g(q);
-            uint m = RANK(first_m, before_m, fm), g = RANK(first_g, before_g, fg);
+            uint m = RANK(first_m, before_mb, 0, fm), g = RANK(first_g, before_gw, 0, fg);
             narrowed[to] = (w[3] >> 16 & 0xFFFu) | (w[4] & 0xFFFu) << 12 | m << 24;
             narrowed[to + 1u] = (w[4] >> 12 & 0xFFFu) | (w[5] & 0xFFFu) << 12 | (g & 255u) << 24;
             narrowed[to + 2u] = (w[5] >> 12 & 0x3FFFFu) | (g >> 8) << 18 | (base - (slot & ~3u)) / 4u << 21;
