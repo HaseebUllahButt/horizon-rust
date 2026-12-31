@@ -96,5 +96,14 @@ mod tests {
             );
             assert_eq!(step(value as f32), i as f32, "displayed step {i}");
         }
+        for (i, value) in [(-200, 0.01), (-100, 0.1), (0, 1.0), (100, 10.0)] {
+            set_slider(
+                Opt::WheelSensitivity,
+                &mut settings,
+                (i + 200) as f32 / 300.0,
+            );
+            let loaded = Settings::parse(&settings.to_file().serialize());
+            assert_eq!(loaded.mouse_wheel_sensitivity, value, "reloaded step {i}");
+        }
     }
 }
