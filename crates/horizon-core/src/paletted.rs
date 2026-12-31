@@ -1795,7 +1795,11 @@ impl PalettedContainer {
         };
         // `pack` writes distinct values only; a repeated value would come
         // back as a shorter palette (or a single value, with no data).
-        if list.len() <= 256 {
+        if list.len() <= 16 {
+            if (1..list.len()).any(|i| list[..i].contains(&list[i])) {
+                return false;
+            }
+        } else if list.len() <= 256 {
             let mut sorted = [0u32; 256];
             sorted[..list.len()].copy_from_slice(list);
             sorted[..list.len()].sort_unstable();
@@ -1823,17 +1827,11 @@ impl PalettedContainer {
         let slot_mask = (1u64 << self.bits) - 1;
         let len = list.len() as u64;
         // Every other slot of a word, and what carries a slot of `limit` or more into the gap above.
-        let slots = || {
-            (0..per)
-                .step_by(2)
-                .map(|slot| slot * usize::from(self.bits))
-        };
-        let even = slots().fold(0u64, |even, at| even | slot_mask << at);
-        let carry_for = |limit: u64| {
-            slots().fold(0u64, |c, at| {
-                c | (slot_mask + 1).saturating_sub(limit) << at
-            })
-        };
+        let ones = (0..per).step_by(2).fold(0u64, |ones, slot| {
+            ones | 1 << (slot * usize::from(self.bits))
+        });
+        let even = ones * slot_mask;
+        let carry_for = |limit: u64| ones * (slot_mask + 1).saturating_sub(limit);
         let mut next = 0u64;
         let mut carry = carry_for(next);
         for (n, &word) in self.words.iter().enumerate() {

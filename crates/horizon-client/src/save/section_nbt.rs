@@ -7,7 +7,10 @@ use horizon_core::{
     nbt::{self, Limits},
     paletted::SavedPaletteBudget,
 };
-use std::{io, sync::Arc};
+use std::{
+    io,
+    sync::{Arc, OnceLock},
+};
 
 /// Default byte cap for retained canonical section palettes: one per world,
 /// shared by its levels' `SaveDir`s ([`SaveDir::share_section_palettes`]).
@@ -143,7 +146,6 @@ pub(super) fn write_sections(
     let header = out.len();
     out.extend_from_slice(&[0; 5]);
     let (mut count, mut tags) = (0_u32, 1);
-    let mut scratch = Vec::new();
     for (y, section, block_light, sky_light) in saved_sections(chunk, shape) {
         count += 1;
         tags += 2;
@@ -177,21 +179,7 @@ pub(super) fn write_sections(
         named(out, 10, "block_states");
         tags += section.blocks.pack_saved(budget, |ids, data| {
             container(out, ids, data, |out, id| {
-                if let Some(state) = registry.state(BlockStateId(id))
-                    && !tables
-                        .is_some_and(|tables| tables.default_state.get(id as usize) == Some(&true))
-                {
-                    let tag = state.to_nbt();
-                    scratch.clear();
-                    nbt::write_network_into(&tag, Limits::saved(), &mut scratch)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-                    out.extend_from_slice(&scratch[1..]);
-                    Ok((scratch[0], tag_count(&tag)))
-                } else {
-                    let name = registry.state(BlockStateId(id));
-                    palette_string(out, name.map_or("minecraft:air", |state| &state.name))?;
-                    Ok((8, 1))
-                }
+                state_entry(out, id, registry, tables)
             })
         })?;
         out.push(0);
@@ -204,6 +192,61 @@ pub(super) fn write_sections(
         out[header + 1..header + 5].copy_from_slice(&count.to_be_bytes());
     }
     Ok(tags)
+}
+
+/// A block state as an entry of a section's palette: its tag's type, how many tags it is, and its payload.
+struct StateEntry {
+    kind: u8,
+    tags: usize,
+    payload: Box<[u8]>,
+}
+
+/// The [`StateEntry`] of each block state saved so far, by id.
+#[derive(Default)]
+pub(super) struct StateEntries(Box<[OnceLock<Box<StateEntry>>]>);
+
+impl StateEntries {
+    pub(super) fn new(states: usize) -> Self {
+        Self((0..states).map(|_| OnceLock::new()).collect())
+    }
+}
+
+/// Writes what [`block_state_nbt`] is as a palette's entry, for [`container`].
+fn state_entry(
+    out: &mut Vec<u8>,
+    id: u32,
+    registry: &BlockRegistry,
+    tables: Option<&SaveTables>,
+) -> io::Result<(u8, usize)> {
+    let kept = tables.and_then(|tables| tables.state_entries.0.get(id as usize));
+    if let Some(entry) = kept.and_then(OnceLock::get) {
+        out.extend_from_slice(&entry.payload);
+        return Ok((entry.kind, entry.tags));
+    }
+    let start = out.len();
+    let (kind, tags) = match block_state_nbt(id, registry, tables) {
+        Tag::String(_) => {
+            let state = registry.state(BlockStateId(id));
+            palette_string(out, state.map_or("minecraft:air", |state| &state.name))?;
+            (8, 1)
+        }
+        tag => {
+            let mut bytes = Vec::new();
+            nbt::write_network_into(&tag, Limits::saved(), &mut bytes)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+            out.extend_from_slice(&bytes[1..]);
+            (bytes[0], tag_count(&tag))
+        }
+    };
+    if let Some(kept) = kept {
+        let payload = out[start..].into();
+        let _ = kept.set(Box::new(StateEntry {
+            kind,
+            tags,
+            payload,
+        }));
+    }
+    Ok((kind, tags))
 }
 
 /// A paletted container's compound after its name; `entry` writes one palette entry's payload and
@@ -219,7 +262,11 @@ fn container(
         tags += 1;
         named(out, 12, "data");
         out.extend_from_slice(&(words.len() as u32).to_be_bytes());
-        out.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        let start = out.len();
+        out.resize(start + words.len() * 8, 0);
+        for (to, word) in out[start..].as_chunks_mut().0.iter_mut().zip(&words) {
+            *to = word.to_be_bytes();
+        }
     }
     named(out, 9, "palette");
     let header = out.len();
