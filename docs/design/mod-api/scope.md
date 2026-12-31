@@ -1,7 +1,5 @@
 # What belongs in the mod API
 
-**Status: proposed.** Nothing listed here has been removed yet. The removals need council approval first.
-
 The mod API is Horizon's version of Fabric API and NeoForge: general tools that any mod can build on.
 It gives mods access to the game. It does not contain mods, parts of mods, or rules made for one kind of mod.
 
@@ -98,7 +96,7 @@ They are deleted in one breaking release, without a deprecation period. The rele
 mods to stop using the removed parts. It does not wait for other mods or for an energy library. The release
 notes list every removal and its replacement.
 
-Two current rules have to change first: [published API stays](direction.md#what-is-published-stays), and the
+The removals override two older rules, which are updated in the same release: [published API stays](direction.md#what-is-published-stays), and the
 [lifecycle catalog](lifecycle.md) entry that protects kinetic networks.
 
 After that release, the promise to keep published API applies again.

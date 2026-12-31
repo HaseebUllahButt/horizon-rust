@@ -41,7 +41,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - **[Modding Roadmap](design/mod-api/roadmap.md)**: what mod authors can ship today, what is next to unlock flagship mod archetypes, and what comes later.
 - **[Horizon Mods Hub](mods.md)**: overview of content, native Rust, and WebAssembly `.hmod` packages, official template, registry, and Java bridge policy.
 - **[The Modding Book](modding/src/introduction.md)**: hands-on manual for building, testing, and publishing Horizon mods.
-- **[What belongs in the mod API](design/mod-api/scope.md)**: proposed rule for what the API includes, what goes in mods or libraries, and what gets removed.
+- **[What belongs in the mod API](design/mod-api/scope.md)**: what the API includes, what goes in mods or libraries, and what gets removed.
 - **[Where the mod API is going](design/mod-api/direction.md)**: architectural principles for hooks, side-typed hosts, Parts, capabilities, and published API stability.
 - [Horizon APIs](api/README.md): every external surface (mods, shaders, agent control, servers, launcher, launch, content, data formats), generated references, changelogs, and the [stability and versioning policy](api/stability.md).
 - [Native mods](modding/src/how-to/native-mods.md) & [SDK contract notes](native-mods.md): how the launcher builds native mods, prebuilt SDK layout, and runtime contracts.
