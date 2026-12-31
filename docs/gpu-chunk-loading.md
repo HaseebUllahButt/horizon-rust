@@ -46,7 +46,7 @@ the CPU, and the log says why. macOS always does.
 
 The first world load compiles the shaders in the background, which takes seconds; the CPU makes the chunks until
 they are ready. The driver's cache in `.horizon-cache/gpu` makes later loads quick. After 10 seconds without work the
-video memory is given back.
+video memory is given back, one buffer every 5 ms: freeing it all at once held up a frame. New work ends that at once.
 
 The deflater takes about 140 MB of video memory and the second terrain tile 140 to 212 MB.
 
@@ -94,57 +94,109 @@ When two saves differ, repeat the run with GPU Chunk Loading off. For example, o
 block light 1 and sometimes 0. This happened on CPU-only main (`5b9b9158449`) with the same blocks and light 0
 at all six neighbours. Compare the light at generation time as well as the saved chunks. The cause is still unknown.
 
+Where the shaders are fast enough to change what is ready first, one more thing varies: decoration depends on the order
+chunks are decorated in, as vanilla's does ([Decoration order](world-generation.md#decoration-order)). `/pregen` keeps a fixed order, so
+its saves can be compared block by block. A player who teleports away while the first view is still loading leaves a band
+of chunks at its edge whose trees and some ores differ between the setting on and off. In one such test 110 chunks held
+about 21,000 different blocks, although check mode found no difference in the terrain below them, and a GPU run held to
+one CPU core came within a few blocks of the CPU's. Flowing water and lava underground differ by a few blocks between any two runs.
+
 For throughput, run [`/pregen`](pregeneration.md) and look at two rates. The one it reports counts chunks *made*; the
-last ones are still on their way to the disk then, so also count until the last region write. Take turns between the two
-builds, with nothing else running: one other busy core costs about 7%. A log line that says "on the CPU" or "one terrain
-tile at a time" means the GPU didn't do its share.
+last ones are still on their way to the disk then, so also count until the last region write. For each run:
 
-Measured on 2026-12-28 (commit `73f5be97c7c`, Ryzen 5 5600X, RTX 4060, Linux; `/pregen start 1600`, 40,401 Overworld
-chunks, medians of 10 runs): 5,663 chunks a second made and 5,317 saved, with 64 CPU seconds a run. "Saved" is when the
-system had the bytes, not when the disk did.
+1. Start with a new game folder and world (seed `1234`), the shader cache from an earlier run, a 60 FPS cap, offscreen.
+2. Run `/pregen start 1600 square 50000 50000` and note the reported rate, and the time of the last region write.
+3. Take turns between the builds, five rounds or more, with nothing else running: one other busy core costs about 7%.
+4. Look in the log for "on the CPU" or "one terrain tile at a time": the GPU didn't do its share then.
 
-After merging main, the `fast` build at `45a49e33a29` ran the same 40,401-chunk workload with the setting off and
-on. These are medians of three runs each, alternating the order, on the same machine with a 60 FPS cap. Compare
-the two rows within this build because the earlier measurements used the release profile. These measurements
-predate verification of every compressed stream and the switch to staged mesh uploads.
+### Current figures
 
-| GPU Chunk Loading | Generated chunks/s | Saved chunks/s | CPU seconds through the last write |
+2026-12-31, Ryzen 5 5600X, RTX 4060, Linux, `fast` profile, 60 FPS cap. "Before" is this branch with main merged
+(`f87f62e8127`), "after" is `ded193f6561`. Later commits only merge main's file splits and move code out of a recursive
+function. Medians of five alternating runs of 40,401 Overworld chunks, with the lowest and highest in brackets.
+"Saved" is when the system had the bytes, not when the disk did.
+
+| | Off | On, before | On, after |
 | --- | ---: | ---: | ---: |
-| Off | 1,827 | 1,800 | 221.1 |
-| On | 5,377 | 5,004 | 67.1 |
+| Made, chunks/s | 2,050 | 4,769 | **5,639** |
+| Saved, chunks/s | 1,995 [1,985–2,015] | 4,109 [4,067–4,109] | **5,094** [5,031–5,298] |
+| CPU seconds, whole game | 197.5 | 65.3 | 62.9 |
+| CPU milliseconds a chunk | 4.89 | 1.62 | 1.56 |
+| Last write after the last chunk | 0.45 s | 1.31 s | 0.63 s |
+| GPU busy | 20% (idle clock) | 66% | 76% |
+| Peak RAM | 963 MB | 2,291 MB | 2,230 MB |
+| Peak video memory over the idle desktop | 242 MB | 863 MB | 831 MB |
+
+With the setting on, saving is 24% faster than before and 2.6 times as fast as with it off. The setting off did not
+change (1,985 saved before, 1,995 after).
+
+A run four times as large (`/pregen start 3200`, 160,801 chunks) varies far more. The slow runs used no
+more CPU, only waited more; what for is not known. All runs, none left out: 5,062 saved after [3,950–5,814, 11 runs], 4,068 before [3,474–4,846, 8 runs], 1,995 with the
+setting off (one run).
+
+Teleports to fresh terrain, two places, until the view is loaded, medians of three; new world until the whole view is
+drawn at render distance 32, medians of three:
+
+| | Off | On |
+| --- | ---: | ---: |
+| Render distance 32 | 3.67 / 5.30 s | 1.41 / 1.79 s |
+| Render distance 64 | 15.47 / 18.71 s | 5.23 / 5.73 s |
+| New world, shaders compiled | 5.14 s | 3.75 s |
+| New world, first launch with the setting | 7.11 s | 7.41 s |
+| Peak RAM, render distance 32 / 64 | 1,213 / 1,913 MB | 2,159 / 3,630 MB |
+| Peak video memory over idle, 32 / 64 | 512 / 1,086 MB | 1,137 / 1,703 MB |
+
+Frame times without a cap, render distance 32, 20 s of flight at 40 blocks a second over new terrain, then at rest:
+
+| | Off | On |
+| --- | ---: | ---: |
+| Flying: average / 1% low FPS | 786 / 230 | 729 / 252 |
+| Flying: longest frame | 8.7 ms | 8.2 ms |
+| At rest: average / 1% low FPS | 1,039 / 527 | 1,042 / 462 |
+
+### What each change did
+
+| Change | Measured |
+| --- | --- |
+| Check the GPU's streams on the save pool while the next batch deflates | saved 4,107 → 4,736 chunks/s |
+| Count a section's palette slots many at a time | saved 4,969 → 5,027, CPU 67.2 → 64.0 s |
+| Keep each block state's encoded palette entry | save pool 10% less CPU in every round; no change in the rate |
+| Give an idle program's memory back a buffer at a time | no frame over 20 ms after a flight; before, one of 28–38 ms in each of six games |
+
+### Older figures
+
+The setup differed, so don't compare these with the tables above. 2026-12-28, release profile, `73f5be97c7c`, medians of
+10: 5,663 made and 5,317 saved, 64 CPU seconds. `fast` profile, `45a49e33a29`, medians of three: 5,377 made and 5,004 saved
+with the setting on, 1,827 and 1,800 off. Both are from before every compressed stream was verified and before finished
+meshes were uploaded through the CPU.
 
 ## What limits it
 
-The CPU. Of the workers' 49 CPU seconds in the release profile, 39 are decoration: ores 11, trees 9, the rest spread thin. The GPU is
-busy about 80% of the time.
+The CPU. Of the 63 CPU seconds in a run, the workers take 46, about 70% of that for decoration, spread so thin that no
+single function is above 2%. The server thread takes 5.5, the save pool 4.9, the deflate thread 1.4 and the region
+writer 1.1. The six cores are full while the GPU is busy about 76% of the time. Compressing a chunk takes 0.08 ms of GPU
+time: 0.030 to index, 0.021 to match, 0.018 to parse and 0.009 to write the bits. The other programs don't log GPU times.
 
 Tried in the real game and left out:
 
 - **Decoration on the GPU.** Correct, but many times slower: features depend on the ones before them, so little of it runs
   side by side. Ores alone took 0.37 ms of GPU time a chunk at best.
-- **More workers, or a wider band.** No gain: the cores are full.
+- **More workers, a wider band, or no core kept for the server.** No gain: the cores are full.
 - **Deflate shaders with less work.** 35% shorter by the GPU's clock, yet the game was 4% slower. Judge a shader by the
   game's rate: its clock misleads while programs overlap.
-- **Small changes to decoration, full LTO and a higher inline limit.** None improved saved throughput consistently.
+- **Placing ores by layers, or keeping what jigsaw pieces face.** No gain beyond the noise (jigsaw: 5,031 saved against 5,093).
+- **A verifier of our own that compares a stream while decoding it.** The full zlib check now runs beside the deflater and
+  doesn't hold it up, so a second decoder to trust isn't worth it.
+- **Full LTO and a higher inline limit.** Neither improved saved throughput consistently.
 
 ## What to measure next
 
-These are leads from the 40,401-chunk Overworld run above and earlier profiles on the same machine. The stages
-overlap, so time saved in one stage may leave the final write just as late. Compare alternating runs with the same
-seed, area, worker count and frame limit. Record both rates, CPU time, peak memory and any GPU fallbacks.
-
-1. **Save compression.** The deflate thread was busy 89% of the time in one trace. The last writes followed generation
-   by 0.3–0.5 seconds. Trace the queue depth and time spent waiting for batches, GPU results and region writes.
-   Distinguish a full queue that stalls generation from a short queue that drains after generation finishes.
-2. **Idle workers.** Line up gaps in the server's scheduling passes with post-processing, other tick work and the
-   return of finished jobs. Check whether ready work waits behind the decoration limit (64 chunks per worker,
-   including results the server hasn't collected). Shorter post-processing slices reduced long gaps in one trial
-   without a clear gain in saved throughput. Check player join latency too, since joining players share the chunk pump.
-3. **Ores.** Profile repeated block lookups and placement tests in CPU decoration first. Ores cost about 11 CPU
-   seconds per run. Keep the order of random draws and writes, including across chunk boundaries.
-4. **Tree edges and placement.** Count redundant neighbour checks and repeated height and block queries. A check
-   that leaves a block unchanged can still schedule a fluid tick. Compare saved blocks and scheduled block and
-   fluid ticks by position, type and priority, including waterlogged trees in a mangrove swamp.
+1. **Decoration.** It is most of what is left. No single check or lookup is worth much, so a gain has to come from
+   doing less per feature. Keep the order of random draws and writes, including across chunk boundaries.
+2. **The end of a run.** About 2,700 chunks are still to be saved when the last one is made, which takes half a second.
+   It is a fixed cost, so it matters for a teleport's saves more than for a long pregeneration.
+3. **Memory.** The setting costs about 1 GB of RAM at render distance 32. Find out what holds it.
+4. **Other GPUs.** Everything here is from one RTX 4060 on Linux.
 5. **Direct mesh copies.** Revisit transfers between Vulkan devices with explicit queue ownership transfers in
    both directions and synchronization before reusing each range. Check the renderer's readbacks on multiple
    drivers and measure frame times while moving through new terrain.
