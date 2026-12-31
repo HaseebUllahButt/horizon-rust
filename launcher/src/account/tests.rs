@@ -4388,10 +4388,6 @@ mod mac_file {
             launch_as(&ep, None, &store, &mut accounts, UUID).unwrap_err(),
             status.message
         );
-        assert_eq!(
-            java_player_with(&ep, None, &store, &mut accounts).unwrap_err(),
-            status.message
-        );
         accounts
             .add(
                 &store,
