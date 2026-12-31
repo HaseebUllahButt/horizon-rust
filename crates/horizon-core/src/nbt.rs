@@ -1112,7 +1112,16 @@ struct Writer<'a> {
     entry: Option<RawEntry<'a>>,
 }
 impl Writer<'_> {
-    fn raw_entry(&mut self, entry: &RawEntry<'_>) -> Result<(), Error> {
+    /// Writes [`Self::entry`] if its name sorts before `next`, or if nothing is `next`. Apart from
+    /// [`Self::payload`], whose stack frame every level of a deep tag pays for.
+    #[inline(never)]
+    fn entry_before(&mut self, next: Option<&JavaString>) -> Result<(), Error> {
+        let due = |e: &mut RawEntry<'_>| {
+            next.is_none_or(|next| next.0.iter().copied().gt(e.name.encode_utf16()))
+        };
+        let Some(entry) = self.entry.take_if(due) else {
+            return Ok(());
+        };
         if entry.nodes > self.max_nodes - self.nodes {
             return Err(self.error("node limit exceeded"));
         }
@@ -1312,21 +1321,15 @@ impl Writer<'_> {
                     }
                 } else {
                     for (name, value) in values {
-                        if depth == 0
-                            && let Some(entry) = self
-                                .entry
-                                .take_if(|e| name.0.iter().copied().gt(e.name.encode_utf16()))
-                        {
-                            self.raw_entry(&entry)?;
+                        if depth == 0 {
+                            self.entry_before(Some(name))?;
                         }
                         self.field_header(name, value)?;
                         self.payload(value, depth + 1, None)?;
                     }
                 }
-                if depth == 0
-                    && let Some(entry) = self.entry.take()
-                {
-                    self.raw_entry(&entry)?;
+                if depth == 0 {
+                    self.entry_before(None)?;
                 }
                 self.put(&[0])?;
             }
