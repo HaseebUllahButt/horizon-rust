@@ -16,7 +16,7 @@ CompositeLootItemCondition	skip:java		codec only
 CompositeLootItemCondition.Builder	skip:java		builder (addTerm)
 ConditionUserBuilder	skip:java		builder interface for loot conditions
 DamageSourceCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	damage_source_properties arm (mob death loot)
-EnchantmentActiveCheck.test	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	the soul speed modifiers switch on and off here; the ENCHANTMENT_ACTIVE flag itself is not read as a condition
+EnchantmentActiveCheck.test	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	the soul speed modifiers switch on and off here; the ENCHANTMENT_ACTIVE flag itself is not read as a condition
 EntityHasScoreCondition.hasScore	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
 EntityHasScoreCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
 EntityHasScoreCondition.validate	skip:data		datapack validation
@@ -65,7 +65,7 @@ UnaryProvider	skip:java		codec only
 floats/Average.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	avg arm
 floats/ContextFloatProviders	skip:data		registry bootstrap
 floats/Difference.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	sub arm
-floats/EnchantmentLevelProvider.getFloatUnsafe	port	crates/horizon-items/src/enchant.rs::Enchantments::condition	random_chance arm: chance at the enchantment level; gap: minor: only the random_chance use is read
+floats/EnchantmentLevelProvider.getFloatUnsafe	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::condition	random_chance arm: chance at the enchantment level; gap: minor: only the random_chance use is read
 floats/EnvironmentAttributeValue.<clinit>	inline	crates/horizon-world/src/loot/number_math.rs::number_attribute	ATTRIBUTE_CODEC accepts only attributes with a float conversion
 floats/EnvironmentAttributeValue.getFloatUnsafe	port	crates/horizon-world/src/loot/number_math.rs::environment_float	the provider drawn in both loot evaluators and /compute
 floats/EnvironmentAttributeValue.getAsFloat	port	crates/horizon-world/src/loot/number_math.rs::environment_float	sample the level at ORIGIN or the dimension alone for non-positional attributes
