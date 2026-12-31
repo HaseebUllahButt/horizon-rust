@@ -17,16 +17,16 @@ In a mod folder, `cargo horizon-mod` does this for you from the SDK it fetched i
   Paper names, offline; `--all` searches every item. `cargo horizon-mod sdk diff <build> <build>` prints what
   changed between two builds, from their small files alone, so it works for builds whose game files are pruned.
 
-For native and Wasm packages, `cargo horizon-mod check path/to/mod.hmod` also reports missing,
-invalid or mismatched `uses.json` evidence. Rebuild from the original mod project with
-`cargo horizon-mod build` for native or `cargo horizon-mod build --wasm` for Wasm, then check the
-new package. If the source scan reports a problem, fix the named source issue first; the build can
-still succeed without a table. A build in a game checkout has no published SDK surface to scan:
-use a mod project pinned to a published SDK to generate this evidence. A native mod that modifies
-the game or uses internals can legitimately require its exact build; rebuilding it does not make
-it portable. Some Wasm packages do not contain the project's SDK pin, so a valid table alone cannot
-prove that its `made_for` matches the original project. Check the project's pin when in doubt. These
-messages do not change whether a package passes its existing checks.
+Run `cargo horizon-mod check path/to/mod.hmod` to see whether a native or Wasm package
+carries usable API records in `uses.json`. If the file is missing, empty, invalid or for the
+wrong SDK, rebuild the original project with `cargo horizon-mod build` (native) or
+`cargo horizon-mod build --wasm` (Wasm), then check the new package. Follow any source scan
+diagnostic even if the build succeeded. Projects in a game checkout need a published SDK
+outside the checkout to generate this file.
+
+Native mods that change game code or use internals can still require an exact build.
+Some Wasm packages omit the SDK pin. In that case compare `made_for` with the original
+project's pin yourself. These hints leave the check's exit status and `--json` output unchanged.
 
 Every command and its exit codes are in [Commands](../../reference/sdk/05-commands.md), and the rule the check
 applies in [Fitting another build](../../reference/sdk/04-fit.md). The rest of this page is how the same check runs

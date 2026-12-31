@@ -836,15 +836,11 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
             "cannot produce uses.json: {why}. Fix the source scan issue, then run `cargo horizon-mod check` and rebuild."
         )),
     };
-    if package.manifest.native.is_some()
+    if let Ok(Some(table)) = &uses
         && let Some(hint) = uses_table::compatibility_hint(
             &package.manifest,
             cargo_toml.as_deref(),
-            Ok(uses
-                .as_ref()
-                .ok()
-                .and_then(Option::as_deref)
-                .map(str::as_bytes)),
+            Ok(Some(table.as_bytes())),
         )
     {
         eprintln!("{hint}");

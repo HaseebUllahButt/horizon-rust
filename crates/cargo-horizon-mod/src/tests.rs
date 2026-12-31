@@ -145,18 +145,24 @@ fn native_package_check_keeps_the_json_output_contract() {
                 "sha256": format!("{:x}", Sha256::digest(&bytes)),
                 "size": bytes.len(),
                 "signed": false,
-                "wasm": false,
-                "warnings": ["warning: Compatibility evidence: missing uses.json. Rebuild from the mod project with `cargo horizon-mod build` and check the new package. If the source scan cannot produce a table, follow its diagnostic; compatibility with other builds cannot be established from this package."]
+                "wasm": false
             }
         })
     );
     assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(&stderr));
 }
 
+pub(super) fn usage_table(pin: &str) -> String {
+    serde_json::json!({
+        "schema": 1, "made_for": pin,
+        "entries": [{"id": "type:ItemStack", "hash": "1".repeat(32)}]
+    })
+    .to_string()
+}
+
 #[test]
 fn package_check_reports_uses_problems_for_native_and_wasm() {
     use horizon_mod_package::manifest::sha512_of;
-    use mod_surface::uses::Uses;
     let dir = tempfile::tempdir().unwrap();
     let pin = "0123456789abcdef0123456789abcdef01234567";
     let other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -172,13 +178,19 @@ fn package_check_reports_uses_problems_for_native_and_wasm() {
     let cargo = format!(
         "[package]\nname='m'\nversion='1'\n[package.metadata.horizon]\nsdk='{pin}'\n[dependencies]\nhorizon-mod-api={{path='.horizon/sdk/api/crates/horizon-mod-api'}}\n"
     );
-    let wrong = Uses { items: vec![] }.table(other).to_json();
-    let valid = Uses { items: vec![] }.table(pin).to_json();
+    let wrong = usage_table(other);
+    let valid = usage_table(pin);
+    let empty = serde_json::json!({"schema": 1, "made_for": pin, "entries": []}).to_string();
+    let bad_revision = usage_table("latest");
+    let bad_hash = valid.replace(&"1".repeat(32), "invalid");
     for (manifest, wasm) in [(&native_manifest, false), (&wasm_manifest, true)] {
         for (table, expected) in [
             (None, "missing uses.json"),
             (Some("{"), "invalid uses.json"),
             (Some(wrong.as_str()), "was made for SDK"),
+            (Some(empty.as_str()), "empty uses.json"),
+            (Some(bad_revision.as_str()), "invalid uses.json SDK"),
+            (Some(bad_hash.as_str()), "invalid uses.json item"),
             (Some(valid.as_str()), ""),
         ] {
             let mut files: Vec<(&str, &[u8])> =

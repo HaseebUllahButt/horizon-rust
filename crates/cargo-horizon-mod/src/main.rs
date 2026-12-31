@@ -904,12 +904,14 @@ fn build(
         match uses_table::scan_for_sdk(entry, root, &sdk)? {
             uses_table::Scanned::Uses(uses) => Some(uses.table(sdk.build).to_json().into_bytes()),
             uses_table::Scanned::Exact(why) => {
-                eprintln!("note: no uses.json: this mod is made for exactly one build ({why}).");
+                eprintln!(
+                    "note: no uses.json for an exact-build-only mod ({why}). Rebuild for each Nightly."
+                );
                 None
             }
             uses_table::Scanned::Unread(why) => {
-                println!(
-                    "note: no uses.json packed ({why}); the package counts as made for build {} only. Fix the source scan issue and rebuild to provide compatibility evidence.",
+                eprintln!(
+                    "note: no uses.json packed ({why}). The package counts as made for build {} only. Fix the scan issue and rebuild.",
                     sdk.name
                 );
                 None
@@ -920,12 +922,14 @@ fn build(
     };
     if game_tree {
         eprintln!(
-            "note: no uses.json: a mod built in the game checkout has no published SDK surface to scan. Build from a mod project pinned to a published SDK to provide compatibility evidence."
+            "note: no uses.json in a game checkout. Build from a mod project pinned to a published SDK to scan API usage."
         );
     }
     pack_prepared(root, &package, &output, uses.as_deref(), None)?;
     println!("Built {}", output.path.display());
-    if code && let Some(hint) = uses_table::package_hint(&output.path) {
+    if uses.is_some()
+        && let Some(hint) = uses_table::package_hint(&output.path)
+    {
         eprintln!("{hint}");
     }
     Ok(())
@@ -1064,15 +1068,8 @@ fn check_file(
     let signature = signature_path
         .map(|p| std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")))
         .transpose()?;
-    let mut report = check::check(path, kind, key, signature.as_deref());
+    let report = check::check(path, kind, key, signature.as_deref());
     if json {
-        if let Ok(ref mut checked) = report
-            && (checked.kind == horizon_mod_package::index::Kind::NativeMod || checked.wasm)
-            && let Some(hint) = uses_table::package_hint(path)
-            && hint.starts_with("Compatibility evidence:")
-        {
-            checked.warnings.push(format!("warning: {hint}"));
-        }
         let json = match &report {
             Ok(r) => serde_json::json!({"ok": true, "report": r.json()}),
             Err(e) => serde_json::json!({"ok": false, "error": e}),
