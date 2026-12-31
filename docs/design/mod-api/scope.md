@@ -76,7 +76,7 @@ the API lacks, it uses a mixin like any other native mod, or proposes a general 
 | Remove | Replacement |
 | --- | --- |
 | Kinetic networks: `Kinetic*`, `KINETIC`, `kinetic_*_at`, `advance_angle` | The mod, or a rotation library |
-| Machine recipe files: `data/<id>/horizon/machine/` | The mod's own recipe type |
+| Machine recipe files: `data/<id>/horizon/machine/` | The mod's own recipe type. Only the port tool writes these files, and nothing in the game runs them |
 | Energy: `ENERGY`, its item, entity and 64-bit versions, `block_energy` | A community energy library |
 | Multiblock matching: `Pattern*`, `Cuboid*`, `Legend`, `CellMatcher` | A Rust library |
 | Carrier mass: `carrier_mass`, `Carrier*` | The mod or a physics library |
@@ -93,8 +93,9 @@ the API lacks, it uses a mixin like any other native mod, or proposes a general 
 | Official-only access: `official_extra_settings` | None |
 
 They are deleted in one breaking release, without a deprecation period. The release waits only for the official
-mods to stop using the removed parts. It does not wait for other mods or for an energy library. The release
-notes list every removal and its replacement.
+mods: they stop using the removed parts, and Minimap and Recipes work again as mods. Both are archived today, and
+[horizon-mods#1214](https://github.com/horizon-rust/horizon-mods/issues/1214) tracks their ports. The release does
+not wait for other mods or for an energy library. Its notes list every removal and its replacement.
 
 The removals override two older rules, which are updated in the same release: [published API stays](direction.md#what-is-published-stays), and the
 [lifecycle catalog](lifecycle.md) entry that protects kinetic networks.
