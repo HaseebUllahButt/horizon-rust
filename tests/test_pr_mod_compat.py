@@ -97,6 +97,7 @@ class CompatibilityTests(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             impact.summary(report)
+        self.assertIn("| New static mismatches | 2 | 1 |", output.getvalue())
         self.assertIn("library 1 (native) [Horizon]", output.getvalue())
         self.assertIn("removed &lt;api&gt; &lt;/pre&gt;", output.getvalue())
         self.assertNotIn("\u202e", output.getvalue())

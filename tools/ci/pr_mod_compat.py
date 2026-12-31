@@ -103,17 +103,18 @@ def compare(work, cache, tool, commits, apis):
 def summary(report):
     rows = report["results"]
     counts = Counter(row["group"] for row in rows)
+    official = Counter(row["group"] for row in rows if row["official"])
     print("### Published mods on the PR merge commit (advisory)\n")
     generated = re.sub(r"[^0-9T:Z+.\-]", "", str(report["generated"]))[:40]
     print(f"Base `{report['commits']['base'][:12]}` → merge `{report['commits']['head'][:12]}`. "
           f"Nightly registry snapshot `{report['registry_sha256'][:12]}` "
           f"({generated}).\n")
-    print(f"Compared {len(rows)} current packages, including {sum(r['official'] for r in rows)} Horizon-owned. "
+    print(f"Compared {len(rows)} current packages, including {sum(official.values())} Horizon-owned. "
           "Static checks cannot confirm a build, load or save. Older versions and private mods are outside this sample. "
           "See the **pr-mod-compat** artifact for all package hashes and results.\n")
-    print("| Result | Packages |\n| --- | ---: |")
+    print("| Result | Packages | Of which Horizon-owned |\n| --- | ---: | ---: |")
     for key, title in GROUPS.items():
-        print(f"| {title} | {counts[key]} |")
+        print(f"| {title} | {counts[key]} | {official[key]} |")
     for key in ("new", "dependent", "existing", "unknown"):
         group = [r for r in rows if r["group"] == key]
         if not group:
